@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.3.2] - 2026-03-05
+
+### Changed
+- **Rename `academic_get_paper` → `academic_lookup_doi`** — "lookup" clearly conveys read-only DOI metadata retrieval, reducing confusion with write tools like `zotero_add_item_by_doi`
+- Version bump: 1.3.1 → 1.3.2
+
 ## [1.3.1] - 2026-03-05
 
 ### Changed
