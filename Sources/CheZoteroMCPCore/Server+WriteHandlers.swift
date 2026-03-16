@@ -127,7 +127,24 @@ extension CheZoteroMCPServer {
             }
         }
         if let v = doi { itemData["DOI"] = v }
-        if let v = publicationTitle { itemData["publicationTitle"] = v }
+        if let v = publicationTitle {
+            // Map publication_title to the correct Zotero field based on item type
+            switch itemType {
+            case "conferencePaper":
+                itemData["conferenceName"] = v
+            case "presentation":
+                itemData["meetingName"] = v
+            case "bookSection":
+                itemData["bookTitle"] = v
+            case "encyclopediaArticle":
+                itemData["encyclopediaTitle"] = v
+            case "dictionaryEntry":
+                itemData["dictionaryTitle"] = v
+            default:
+                // journalArticle, newspaperArticle, magazineArticle, etc.
+                itemData["publicationTitle"] = v
+            }
+        }
         if let v = date { itemData["date"] = v }
         if let v = abstract { itemData["abstractNote"] = v }
         if !tags.isEmpty { itemData["tags"] = tags.map { ["tag": $0] } }

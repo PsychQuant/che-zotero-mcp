@@ -678,7 +678,7 @@ public class CheZoteroMCPServer {
                             ]),
                             "publication_title": .object([
                                 "type": .string("string"),
-                                "description": .string("Journal/conference name (optional)")
+                                "description": .string("Journal/conference/meeting name (optional). Auto-mapped: journalArticle→publicationTitle, conferencePaper→conferenceName, presentation→meetingName, bookSection→bookTitle")
                             ]),
                             "date": .object([
                                 "type": .string("string"),
