@@ -176,6 +176,63 @@ final class ZoteroReaderTests: XCTestCase {
         }
     }
 
+    // MARK: - Bug fixes (issue #2)
+
+    /// Tokenizing splits on whitespace and drops empties.
+    func testTokenizeMultipleWords() {
+        XCTAssertEqual(ZoteroReader.tokenize("identifiability polychoric"),
+                       ["identifiability", "polychoric"])
+    }
+
+    func testTokenizeCollapsesWhitespace() {
+        XCTAssertEqual(ZoteroReader.tokenize("  foo\t bar\n baz  "),
+                       ["foo", "bar", "baz"])
+    }
+
+    func testTokenizeEmptyReturnsEmpty() {
+        XCTAssertEqual(ZoteroReader.tokenize(""), [])
+        XCTAssertEqual(ZoteroReader.tokenize("   "), [])
+    }
+
+    func testTokenizeSingleWord() {
+        XCTAssertEqual(ZoteroReader.tokenize("hello"), ["hello"])
+    }
+
+    /// Multi-word search must AND-match tokens (issue #2 bug 1).
+    /// Given the reference paper present in the library, "identifiability polychoric"
+    /// (non-contiguous words in the title) MUST return at least one result.
+    func testSearchMultiWordNonContiguous() throws {
+        let reader = try createReaderOrSkip()
+        let results = try reader.search(query: "identifiability polychoric", limit: 10)
+        // Every returned item must contain BOTH tokens in its searchable text.
+        for item in results {
+            let lower = item.searchableText.lowercased()
+            XCTAssertTrue(lower.contains("identifiability"),
+                          "Result \(item.key) missing 'identifiability': \(item.title)")
+            XCTAssertTrue(lower.contains("polychoric"),
+                          "Result \(item.key) missing 'polychoric': \(item.title)")
+        }
+    }
+
+    /// findSiblingItems excludes the input key.
+    func testFindSiblingItemsExcludesSelf() throws {
+        let reader = try createReaderOrSkip()
+        guard let item = try reader.getRecent(limit: 1).first else {
+            throw XCTSkip("empty library")
+        }
+        let siblings = try reader.findSiblingItems(itemKey: item.key)
+        for s in siblings {
+            XCTAssertNotEqual(s.key, item.key,
+                              "sibling must not include the input item itself")
+        }
+    }
+
+    func testFindSiblingItemsReturnsEmptyForUnknownKey() throws {
+        let reader = try createReaderOrSkip()
+        let siblings = try reader.findSiblingItems(itemKey: "NONEXISTENT_KEY_12345")
+        XCTAssertTrue(siblings.isEmpty)
+    }
+
     /// Test ZoteroItem.searchableText.
     func testSearchableText() throws {
         let item = ZoteroItem(

@@ -218,7 +218,32 @@ extension CheZoteroMCPServer {
         let attachments = try reader.getAttachments(itemKey: itemKey)
 
         if attachments.isEmpty {
-            return CallTool.Result(content: [.text("No attachments found for item: \(itemKey)")], isError: false)
+            // Fallback: check if a sibling item (same title / same DOI) has attachments.
+            // Users sometimes save the same work twice (e.g. presentation + full article)
+            // with the PDF attached to only one of them.
+            let siblings = try reader.findSiblingItems(itemKey: itemKey)
+            var siblingHintLines: [String] = []
+            for sibling in siblings {
+                let sibAttachments = try reader.getAttachments(itemKey: sibling.key)
+                guard !sibAttachments.isEmpty else { continue }
+                if siblingHintLines.isEmpty {
+                    siblingHintLines.append("\nFound same-title/DOI sibling items with attachments:")
+                }
+                siblingHintLines.append("- \(sibling.title) [key: \(sibling.key)]")
+                for a in sibAttachments {
+                    let exists = a.path != nil && FileManager.default.fileExists(atPath: a.path!) ? "exists" : "missing"
+                    siblingHintLines.append("    · \(a.filename) [\(a.contentType)] (\(exists))")
+                    if let path = a.path {
+                        siblingHintLines.append("      Path: \(path)")
+                    }
+                }
+            }
+
+            let header = "No attachments found for item: \(itemKey)"
+            let body = siblingHintLines.isEmpty
+                ? header
+                : header + "\n" + siblingHintLines.joined(separator: "\n")
+            return CallTool.Result(content: [.text(body)], isError: false)
         }
 
         var lines = ["Attachments for \(itemKey) (\(attachments.count)):"]

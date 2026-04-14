@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.17.2] - 2026-04-14
+
+### Fixed
+- **`zotero_search`: multi-word queries now AND-match tokens across fields.** Previously the full query was passed as a single `LIKE %query%` pattern, which required the words to appear contiguously. Queries like `"identifiability polychoric"` now correctly match titles such as *"Identifiability of polychoric models..."* where the tokens are separated by other words. Fixes #2 (Bug 1).
+- **`zotero_get_attachments`: added sibling-item fallback.** When the target item has no direct attachments, the tool now searches for items with the same title (case-insensitive) or same DOI and lists their attachments as a hint. Helps surface PDFs attached to duplicate entries (e.g. conference presentation + full article). Fixes #2 (Bug 2).
+- Auto-map `publication_title` to the correct Zotero field by item type during imports (already on `main`).
+
+### Added
+- `ZoteroReader.tokenize(_:)` — public static helper used by search.
+- `ZoteroReader.findSiblingItems(itemKey:)` — finds same-work duplicates by title/DOI.
+
+### Changed
+- `swift-sdk` dependency: `0.11.0 → 0.12.0` for Swift 6.3 strict-concurrency compatibility (upstream NetworkTransport data-race fix).
+- Version bump: 1.17.1 → 1.17.2
+
 ## [1.17.1] - 2026-03-11
 
 ### Changed

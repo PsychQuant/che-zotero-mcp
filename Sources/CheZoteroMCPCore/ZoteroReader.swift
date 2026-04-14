@@ -151,9 +151,46 @@ public class ZoteroReader {
 
     /// Search items by keyword in title, creator names, and tags.
     /// When libraryID is nil, searches all libraries; otherwise filters to the specified library.
+    /// Split a search query into whitespace-separated tokens.
+    /// Multi-token queries are AND-matched against title/abstract/creators/tags.
+    public static func tokenize(_ query: String) -> [String] {
+        return query.split(whereSeparator: { $0.isWhitespace })
+                    .map(String.init)
+                    .filter { !$0.isEmpty }
+    }
+
     public func search(query: String, limit: Int = 10, libraryID: Int? = nil) throws -> [ZoteroItem] {
-        let pattern = "%\(query)%"
-        let libFilter = libraryID != nil ? "AND i.libraryID = ?3" : ""
+        let tokens = Self.tokenize(query)
+        // Empty query keeps prior behavior via a single wildcard pattern.
+        let patterns: [String] = tokens.isEmpty ? [""] : tokens
+
+        var tokenClauses: [String] = []
+        for i in 0..<patterns.count {
+            let p = "?\(i + 1)"
+            tokenClauses.append("""
+            (
+                i.itemID IN (
+                    SELECT id.itemID FROM itemData id
+                    JOIN fields f ON id.fieldID = f.fieldID
+                    JOIN itemDataValues idv ON id.valueID = idv.valueID
+                    WHERE f.fieldName IN ('title', 'abstractNote') AND idv.value LIKE \(p)
+                )
+                OR i.itemID IN (
+                    SELECT ic.itemID FROM itemCreators ic
+                    JOIN creators c ON ic.creatorID = c.creatorID
+                    WHERE c.firstName LIKE \(p) OR c.lastName LIKE \(p)
+                )
+                OR i.itemID IN (
+                    SELECT it2.itemID FROM itemTags it2
+                    JOIN tags t ON it2.tagID = t.tagID
+                    WHERE t.name LIKE \(p)
+                )
+            )
+            """)
+        }
+        let limitIdx = patterns.count + 1
+        let libIdx = patterns.count + 2
+        let libFilter = libraryID != nil ? "AND i.libraryID = ?\(libIdx)" : ""
 
         let sql = """
             SELECT DISTINCT i.itemID, i.key, it.typeName, i.dateAdded, i.dateModified
@@ -161,26 +198,9 @@ public class ZoteroReader {
             JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
             WHERE i.itemTypeID NOT IN (\(Self.excludedTypeIDs.map(String.init).joined(separator: ",")))
             \(libFilter)
-            AND (
-                i.itemID IN (
-                    SELECT id.itemID FROM itemData id
-                    JOIN fields f ON id.fieldID = f.fieldID
-                    JOIN itemDataValues idv ON id.valueID = idv.valueID
-                    WHERE f.fieldName IN ('title', 'abstractNote') AND idv.value LIKE ?1
-                )
-                OR i.itemID IN (
-                    SELECT ic.itemID FROM itemCreators ic
-                    JOIN creators c ON ic.creatorID = c.creatorID
-                    WHERE c.firstName LIKE ?1 OR c.lastName LIKE ?1
-                )
-                OR i.itemID IN (
-                    SELECT it2.itemID FROM itemTags it2
-                    JOIN tags t ON it2.tagID = t.tagID
-                    WHERE t.name LIKE ?1
-                )
-            )
+            AND (\(tokenClauses.joined(separator: " AND ")))
             ORDER BY i.dateModified DESC
-            LIMIT ?2
+            LIMIT ?\(limitIdx)
             """
 
         var stmt: OpaquePointer?
@@ -189,10 +209,87 @@ public class ZoteroReader {
         }
         defer { sqlite3_finalize(stmt) }
 
-        sqlite3_bind_text(stmt, 1, pattern, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
-        sqlite3_bind_int(stmt, 2, Int32(limit))
+        for (i, tok) in patterns.enumerated() {
+            let pattern = "%\(tok)%"
+            sqlite3_bind_text(stmt, Int32(i + 1), pattern, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        }
+        sqlite3_bind_int(stmt, Int32(limitIdx), Int32(limit))
         if let libID = libraryID {
-            sqlite3_bind_int(stmt, 3, Int32(libID))
+            sqlite3_bind_int(stmt, Int32(libIdx), Int32(libID))
+        }
+
+        var itemIDs: [(itemID: Int, key: String, typeName: String, dateAdded: String, dateModified: String)] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let itemID = Int(sqlite3_column_int(stmt, 0))
+            let key = String(cString: sqlite3_column_text(stmt, 1))
+            let typeName = String(cString: sqlite3_column_text(stmt, 2))
+            let dateAdded = String(cString: sqlite3_column_text(stmt, 3))
+            let dateModified = String(cString: sqlite3_column_text(stmt, 4))
+            itemIDs.append((itemID, key, typeName, dateAdded, dateModified))
+        }
+
+        return try itemIDs.map { try buildItem(itemID: $0.itemID, key: $0.key, typeName: $0.typeName, dateAdded: $0.dateAdded, dateModified: $0.dateModified) }
+    }
+
+    /// Find items that likely represent the same work as the given item
+    /// (same title case-insensitive, or same DOI). Excludes the input item itself.
+    /// Used as a fallback when `getAttachments` returns empty — Zotero libraries
+    /// often contain duplicate entries where the PDF is attached to a sibling.
+    public func findSiblingItems(itemKey: String) throws -> [ZoteroItem] {
+        guard let target = try getItem(key: itemKey) else { return [] }
+
+        let normalizedTitle = target.title.trimmingCharacters(in: .whitespaces).lowercased()
+        let doi: String? = (target.DOI?.isEmpty == false) ? target.DOI : nil
+
+        var clauses: [String] = []
+        var bindings: [String] = [itemKey]  // ?1 is the excluded key
+
+        if !normalizedTitle.isEmpty {
+            bindings.append(normalizedTitle)
+            let idx = bindings.count
+            clauses.append("""
+            i.itemID IN (
+                SELECT id.itemID FROM itemData id
+                JOIN fields f ON id.fieldID = f.fieldID
+                JOIN itemDataValues idv ON id.valueID = idv.valueID
+                WHERE f.fieldName = 'title' AND LOWER(TRIM(idv.value)) = ?\(idx)
+            )
+            """)
+        }
+        if let doi = doi {
+            bindings.append(doi)
+            let idx = bindings.count
+            clauses.append("""
+            i.itemID IN (
+                SELECT id.itemID FROM itemData id
+                JOIN fields f ON id.fieldID = f.fieldID
+                JOIN itemDataValues idv ON id.valueID = idv.valueID
+                WHERE f.fieldName = 'DOI' AND idv.value = ?\(idx)
+            )
+            """)
+        }
+
+        guard !clauses.isEmpty else { return [] }
+
+        let sql = """
+            SELECT DISTINCT i.itemID, i.key, it.typeName, i.dateAdded, i.dateModified
+            FROM items i
+            JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
+            WHERE i.itemTypeID NOT IN (\(Self.excludedTypeIDs.map(String.init).joined(separator: ",")))
+            AND i.key != ?1
+            AND (\(clauses.joined(separator: " OR ")))
+            ORDER BY i.dateModified DESC
+            LIMIT 10
+            """
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        for (i, val) in bindings.enumerated() {
+            sqlite3_bind_text(stmt, Int32(i + 1), val, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         }
 
         var itemIDs: [(itemID: Int, key: String, typeName: String, dateAdded: String, dateModified: String)] = []
