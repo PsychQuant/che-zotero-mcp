@@ -83,10 +83,26 @@ Inspired by [54yyyu/zotero-mcp](https://github.com/54yyyu/zotero-mcp) (Python), 
 claude mcp add --scope user --transport stdio che-zotero-mcp -- ~/bin/CheZoteroMCP
 
 # Read + Write mode (with Zotero API key for creating items/collections)
-claude mcp add --scope user --transport stdio -e ZOTERO_API_KEY=your_key che-zotero-mcp -- ~/bin/CheZoteroMCP
+claude mcp add che-zotero-mcp --scope user -e ZOTERO_API_KEY=your_key -- ~/bin/CheZoteroMCP
 ```
 
-Get your Zotero API key at: https://www.zotero.org/settings/keys/new (enable library read/write access)
+The server name must come before `-e` — `--env` is variadic and will otherwise
+consume the name as a second environment variable, failing with
+`missing required argument 'commandOrUrl'`.
+
+Get your Zotero API key at: https://www.zotero.org/settings/keys/new
+
+**Check "Allow write access" under Personal Library** when creating the key. A key
+without it still connects (`claude mcp list` reports `✔ Connected`) but every write
+tool fails with HTTP 403 — the write tools target `/users/{userID}/...`, so group
+write permission does not cover them. To verify an existing key:
+
+```bash
+curl -s -H "Zotero-API-Key: your_key" https://api.zotero.org/keys/current
+```
+
+The `access.user` object must contain `"write": true`. Changing a key's permissions
+does not change the key string, so there is no need to re-register the server.
 
 ## Tools (24)
 
