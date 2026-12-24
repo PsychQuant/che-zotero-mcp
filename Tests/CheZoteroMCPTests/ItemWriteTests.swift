@@ -81,7 +81,7 @@ final class ItemWriteTests: XCTestCase {
             "KEEP0001": ["itemType": "journalArticle", "title": "A", "volume": "7", "issue": "",
                          "tags": [["tag": "shared"], ["tag": "kept-new", "type": 1]], "collections": ["AAAA1111", "BBBB2222"]],
             "DUPL0001": ["itemType": "journalArticle", "title": "A", "volume": "9", "issue": "2",
-                         "tags": [["tag": "shared"], ["tag": "dup"], ["tag": "dup-new"]], "collections": ["CCCC3333", "DDDD4444"]],
+                         "tags": [["tag": "shared", "type": 1], ["tag": "dup"], ["tag": "dup-new"]], "collections": ["CCCC3333", "DDDD4444"]],
         ])
     }
 
@@ -226,24 +226,47 @@ final class ItemWriteTests: XCTestCase {
     }
 
     // spectra-scenario: web-api-item-writes / A program that uses the library / no function for a caller's list
-    func testTheLibraryHasNoFunctionThatWritesACallersList() throws {
-        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/CheZoteroMCPCore/ZoteroWebAPI.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
-        for name in ["addItemToCollection", "updateTags"] {
-            XCTAssertFalse(text.contains("func \(name)("), name)
-        }
+    func testTheLibraryHasNoFunctionThatTakesACallersList() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/CheZoteroMCPCore")
+        let text = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
 
-        // Does not compile when the merge takes items of the local database
-        let merge: (ZoteroServerItem, [ZoteroServerItem]) throws -> Any = { try DuplicateDetector.computeMerge(primary: $0, secondaries: $1) }
-        XCTAssertNoThrow(try merge(ZoteroServerItem(key: "KEEP0001", version: 1, data: ["tags": [[String: Any]](), "collections": [String]()]), []))
+        for name in ["addItemToCollection", "updateTags", "computeMerge"] {
+            XCTAssertNil(text.range(of: "public [a-z ]*func \(name)\\b", options: .regularExpression), name)
+        }
+    }
+
+    // spectra-scenario: web-api-item-writes / A program that uses the library / functions that take a key
+    func testTheLibraryRefusesSomethingThatIsNotAKey() async throws {
+        FakeZotero.reset(["ITEM0001": ["title": "A"]])
+        let api = FakeZotero.makeAPI(), key = "ITEM0001?"
+        let calls: [(String, () async throws -> Void)] = [
+            ("getItem", { _ = try await api.getItem(itemKey: key) }),
+            ("getItemVersion", { _ = try await api.getItemVersion(itemKey: key) }),
+            ("getCollectionVersion", { _ = try await api.getCollectionVersion(collectionKey: key) }),
+            ("patchItem", { try await api.patchItem(itemKey: key, fields: ["title": "B"], version: 100) }),
+            ("deleteItem", { try await api.deleteItem(itemKey: key, version: 100) }),
+            ("deleteCollection", { try await api.deleteCollection(collectionKey: key, version: 100) }),
+            ("setInPublications", { try await api.setInPublications(itemKey: key, inPublications: true, version: 100) }),
+        ]
+        for (name, call) in calls {
+            do {
+                try await call()
+                XCTFail("\(name) accepted \(key)")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("not a Zotero key"), "\(name): \(error.localizedDescription)")
+            }
+        }
+        XCTAssertEqual(FakeZotero.writes, [])
     }
 
     // MARK: - zotero_normalize_titles
 
-    private func normalize(serverTitle: String) async throws -> (text: String, isError: Bool) {
+    private func normalize(serverTitle: String, changedMeanwhileTo newTitle: String? = nil) async throws -> (text: String, isError: Bool) {
         test = try await TestServer(local: [.init(key: "ITEM0001", fields: ["title": "The Effect Of Sleep On Memory"])])
         FakeZotero.reset(["ITEM0001": ["title": serverTitle]])
+        if let newTitle { FakeZotero.change("ITEM0001", afterReadTo: ["title": newTitle]) }
         return try await test.call("zotero_normalize_titles", ["item_keys": ["ITEM0001"], "dry_run": false])
     }
 
@@ -253,6 +276,14 @@ final class ItemWriteTests: XCTestCase {
 
         XCTAssertEqual(FakeZotero.item("ITEM0001")?.data["title"] as? String, "Sleep and memory: a review")
         XCTAssertTrue(answer.text.contains("Failed: ITEM0001"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / Another client writes in between / conflict while normalizing a title
+    func testNormalizeTitlesListsAConflictAndOverwritesNothing() async throws {
+        let answer = try await normalize(serverTitle: "The Effect Of Sleep On Memory", changedMeanwhileTo: "Sleep and memory")
+
+        XCTAssertEqual(FakeZotero.item("ITEM0001")?.data["title"] as? String, "Sleep and memory")
+        XCTAssertTrue(answer.text.contains("Failed: ITEM0001") && answer.text.contains("Version conflict"), answer.text)
     }
 
     func testNormalizeTitlesWritesATitleThatIsUnchanged() async throws {

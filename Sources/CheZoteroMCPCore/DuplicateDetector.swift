@@ -174,7 +174,7 @@ public struct DuplicateDetector {
 
     /// What the primary item is missing and the secondaries have: tags, collections, and values for its empty fields.
     /// Works on the server's content, not the local database's, because the result is written back to the server.
-    public static func computeMerge(
+    static func computeMerge(
         primary: ZoteroServerItem,
         secondaries: [ZoteroServerItem]
     ) throws -> (addedTags: [[String: Any]], addedCollections: [String], fieldsToFill: [String: String]) {
