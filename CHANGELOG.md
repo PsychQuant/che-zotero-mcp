@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A clean clone builds again: `mlx-swift-lm` is pinned to 2.30.6 instead of following `main`, and `Package.resolved` is in the repository (#6).
+
 ## [1.17.2] - 2026-04-14
 
 ### Fixed

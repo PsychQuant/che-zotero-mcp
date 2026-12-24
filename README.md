@@ -88,6 +88,25 @@ claude mcp add --scope user --transport stdio -e ZOTERO_API_KEY=your_key che-zot
 
 Get your Zotero API key at: https://www.zotero.org/settings/keys/new (enable library read/write access)
 
+## Building from Source
+
+```bash
+git clone https://github.com/PsychQuant/che-zotero-mcp.git
+cd che-zotero-mcp
+swift build
+```
+
+`Package.resolved` is in the repository, so every clone builds with the same dependency versions. `mlx-swift-lm` and `mlx-swift` have to match; change their versions together.
+
+**Swift 6.4**: `swift build` also compiles MLX's Metal shaders. If it stops at `CompileMetalFile`, Apple's Metal Toolchain is probably missing. It is a separate download. Do one of these:
+
+- Install it: `xcodebuild -downloadComponent MetalToolchain`
+- Build without the shaders: `swift build --build-system native`
+
+**Semantic search** needs the compiled shaders at run time. A build without them starts and serves the other tools, but MLX needs an `mlx.metallib` file next to the binary before it can compute embeddings.
+
+**Tests**: some tests in `swift test` read the Zotero library on your Mac or call online services ([#8](https://github.com/PsychQuant/che-zotero-mcp/issues/8)).
+
 ## Tools (50)
 
 ### Zotero Library — Read (14)
