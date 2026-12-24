@@ -1,4 +1,5 @@
-/// The version of this program. The MCP server reports it, and `CheZoteroMCP --version` prints it.
+/// The version of this program: the MCP server reports it, `CheZoteroMCP --version` prints it, and requests send it.
 public enum CheZoteroMCPVersion {
     public static let current = "1.17.2"
+    static let userAgent = "che-zotero-mcp/\(current)"
 }

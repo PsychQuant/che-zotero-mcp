@@ -141,7 +141,7 @@ public class DOIResolver {
         let url = URL(string: "https://doi.org/\(doi)")!
         var request = URLRequest(url: url)
         request.setValue("application/vnd.citationstyles.csl+json", forHTTPHeaderField: "Accept")
-        request.setValue("che-zotero-mcp/1.13.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(CheZoteroMCPVersion.userAgent, forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: request)
 
@@ -164,7 +164,7 @@ public class DOIResolver {
             return nil
         }
         var request = URLRequest(url: url)
-        request.setValue("che-zotero-mcp/1.12.0 (mailto:che830621@icloud.com)", forHTTPHeaderField: "User-Agent")
+        request.setValue("\(CheZoteroMCPVersion.userAgent) (mailto:che830621@icloud.com)", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: request)
 
@@ -252,7 +252,7 @@ public class DOIResolver {
         let url = URL(string: "http://data-doi.airiti.com/\(doi)")!
         var request = URLRequest(url: url)
         request.setValue("application/vnd.citationstyles.csl+json", forHTTPHeaderField: "Accept")
-        request.setValue("che-zotero-mcp/1.13.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(CheZoteroMCPVersion.userAgent, forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: request)
 

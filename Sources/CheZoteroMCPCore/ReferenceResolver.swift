@@ -218,7 +218,7 @@ public class ReferenceResolver {
         guard let url = components.url else { return [] }
 
         var request = URLRequest(url: url)
-        request.setValue("che-zotero-mcp/1.15.0", forHTTPHeaderField: "User-Agent")
+        request.setValue(CheZoteroMCPVersion.userAgent, forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await session.data(for: request)
