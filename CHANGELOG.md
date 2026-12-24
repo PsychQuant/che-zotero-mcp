@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A clean clone builds again: `mlx-swift-lm` is pinned to 2.30.6 instead of following `main`, and `Package.resolved` is in the repository (#6). Building from source now needs Swift 6.2.3 or later.
+  - The semantic search model is cached in the same place as in 1.17.2. If you built from source with an `mlx-swift-lm` newer than 2.30.6, the model may be downloaded once more.
+  - In an existing clone, `git pull` replaces your own ignored `Package.resolved` with the one in the repository.
+
 ## [1.17.2] - 2026-04-14
 
 ### Fixed
