@@ -23,5 +23,5 @@ A write that depends on what the item holds now reads the content and the versio
 
 - Affected specs: web-api-item-writes
 - Affected code:
-  - Modified: Sources/CheZoteroMCPCore/ZoteroWebAPI.swift, Sources/CheZoteroMCPCore/Server+WriteHandlers.swift, Sources/CheZoteroMCPCore/Server.swift, Sources/CheZoteroMCPCore/ConfigManager.swift, Sources/CheZoteroMCPCore/EmbeddingManager.swift
+  - Modified: Sources/CheZoteroMCPCore/ZoteroWebAPI.swift, Sources/CheZoteroMCPCore/DuplicateDetector.swift, Sources/CheZoteroMCPCore/Server+WriteHandlers.swift, Sources/CheZoteroMCPCore/Server.swift, Sources/CheZoteroMCPCore/ConfigManager.swift, Sources/CheZoteroMCPCore/EmbeddingManager.swift
   - New: Tests/CheZoteroMCPTests/ItemWriteTests.swift, Tests/CheZoteroMCPTests/FakeZotero.swift

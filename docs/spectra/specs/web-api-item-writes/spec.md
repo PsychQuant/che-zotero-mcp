@@ -1,0 +1,109 @@
+# web-api-item-writes Specification
+
+## Purpose
+
+How the tools change an item that already exists in a Zotero library, so that a write never removes or overwrites something that the local database has not synced yet.
+
+## Requirements
+
+### Requirement: Adding to a collection keeps the other collections
+
+`zotero_add_to_collection` SHALL take the item's current collections from the Web API response that also gives the version number it writes with. It SHALL send those collections and the new one. When the item is in the collection already, it SHALL write nothing and say so.
+
+#### Scenario: The local database is behind
+
+- **WHEN** the server has collections for the item that the local database does not have
+- **THEN** the item is in all of them and in the new one afterwards
+
+##### Example: unsynced collection is kept
+
+- **GIVEN** the local database has the item in `AAAA1111`, and the server has it in `AAAA1111` and `BBBB2222`
+- **WHEN** the item is added to `CCCC3333`
+- **THEN** the server has it in `AAAA1111`, `BBBB2222` and `CCCC3333`
+
+##### Example: already in the collection
+
+- **GIVEN** the server has the item in `AAAA1111`
+- **WHEN** the item is added to `AAAA1111`
+- **THEN** no write request is sent
+
+---
+### Requirement: A changed item is never overwritten
+
+When the item changed on the server after the tool read it, the write SHALL fail, the tool SHALL return an error that says that the item was changed by another client and that this write was not made, and the server's content SHALL stay as it is.
+
+#### Scenario: Another client writes in between
+
+- **WHEN** the server answers a write with 412
+- **THEN** the tool reports a version conflict
+
+##### Example: conflict while adding to a collection
+
+- **GIVEN** another client adds the item to `BBBB2222` after the tool read the item
+- **WHEN** the tool sends its write
+- **THEN** the tool returns an error with the words "Version conflict", and the server has the item in `AAAA1111` and `BBBB2222`
+
+---
+### Requirement: Content without a readable list is not written
+
+When the Web API response for the item has no collection list, the tool SHALL return an error and SHALL NOT treat the list as empty.
+
+#### Scenario: A child item
+
+- **WHEN** the item is an attachment below another item, for which the Web API gives no collections
+- **THEN** the tool returns an error and sends no write request
+
+##### Example: attachment has no collection list
+
+- **GIVEN** an attachment whose response has no `collections`
+- **WHEN** it is added to `CCCC3333`
+- **THEN** the tool returns an error and no write request is sent
+
+---
+### Requirement: Merging duplicates uses the server's content
+
+The merge action of `zotero_find_duplicates` SHALL read the kept item and every duplicate from the Web API before it writes. It SHALL send the merged tags, collections and filled fields in one write to the kept item. A field SHALL be filled only when it is empty on the server. Tags SHALL keep their `type`. The duplicates SHALL be deleted only after that write, each with the version number from the time it was read.
+
+#### Scenario: The local database is behind
+
+- **WHEN** the kept item or a duplicate has tags, collections or fields on the server that the local database does not have
+- **THEN** none of them is lost
+
+##### Example: unsynced content of both items is kept
+
+- **GIVEN** the server has tag `kept-new` (automatic, type 1), collection `BBBB2222` and volume `7` on the kept item, and tag `dup-new` and collection `DDDD4444` on the duplicate, and the local database has none of these and gives the duplicate volume `9`
+- **WHEN** the duplicate is merged into the kept item
+- **THEN** the kept item has both tags, `kept-new` still has type 1, it has both collections and volume `7`, and the duplicate is deleted
+
+#### Scenario: An item changes during the merge
+
+- **WHEN** an item changes on the server after the merge read it
+- **THEN** that item is not overwritten and not deleted
+
+##### Example: kept item changes
+
+- **GIVEN** another client changes the kept item after the merge read it
+- **WHEN** the merge sends its write
+- **THEN** the tool returns an error and the duplicate still exists
+
+##### Example: duplicate changes
+
+- **GIVEN** another client changes the duplicate after the merge read it
+- **WHEN** the merge deletes the duplicate
+- **THEN** the duplicate still exists and the result lists a delete error for it
+
+---
+### Requirement: Title normalization does not overwrite a newer title
+
+With `dry_run=false`, `zotero_normalize_titles` SHALL read the title and the version number in one Web API response. When that title differs from the local title that the new one was computed from, it SHALL leave the item as it is and report it as failed.
+
+#### Scenario: The title was changed elsewhere
+
+- **WHEN** the server's title differs from the local title
+- **THEN** the title on the server stays as it is
+
+##### Example: newer title is kept
+
+- **GIVEN** the local title is `The Effect Of Sleep On Memory` and the server's title is `Sleep and memory: a review`
+- **WHEN** titles are normalized with `dry_run=false`
+- **THEN** the server's title is still `Sleep and memory: a review` and the result names the item as failed
