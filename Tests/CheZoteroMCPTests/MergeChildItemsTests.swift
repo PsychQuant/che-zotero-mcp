@@ -250,6 +250,19 @@ final class MergeChildItemsTests: XCTestCase {
         }
     }
 
+    /// A merge with nothing to add and nothing to move sends no write before the deletion, so no version is checked by one.
+    func testNothingIsDeletedWhenTheKeptItemIsGoneAndNothingHadToBeWritten() async throws {
+        test = try await TestServer(local: [])
+        FakeZotero.reset(["KEEP0001": Self.kept, "DUPL0001": Self.kept])
+        FakeZotero.change("KEEP0001", to: nil, after: "GET DUPL0001")
+
+        let answer = try await merge()
+
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertEqual(FakeZotero.writes, [])
+        XCTAssertNotNil(FakeZotero.item("DUPL0001"))
+    }
+
     // spectra-scenario: web-api-item-writes / The library changes during a merge / one of two duplicates changes
     func testNoDuplicateIsDeletedWhenOneOfThemChanged() async throws {
         try await prepare(["DUPL0002": Self.duplicate])
