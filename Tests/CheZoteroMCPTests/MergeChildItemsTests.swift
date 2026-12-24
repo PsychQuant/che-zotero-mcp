@@ -189,7 +189,7 @@ final class MergeChildItemsTests: XCTestCase {
             let answer = try await merge()
 
             XCTAssertTrue(answer.isError, answer.text)
-            XCTAssertTrue(answer.text.contains("not known whether"), "\(failure): \(answer.text)")
+            XCTAssertTrue(answer.text.contains("not known whether the server deleted them"), "\(failure): \(answer.text)")
             XCTAssertFalse(answer.text.contains("Nothing was deleted"), answer.text)
             XCTAssertEqual(FakeZotero.children("KEEP0001"), ["KEEPFILE", "FILE0001", "NOTE0001"])
         }
@@ -286,11 +286,19 @@ final class MergeChildItemsTests: XCTestCase {
 
     // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / incomplete list of child items
     func testMergeIsRefusedWhenTheListOfChildItemsIsNotComplete() async throws {
-        for failure in [FakeZotero.Failure.incompleteList, .status(500), .noAnswer(done: true)] {
+        for wrongAnswers in 1...2 {
+            try await prepare()
+            for occurrence in 1...wrongAnswers {
+                FakeZotero.fail("GET DUPL0001/children", occurrence: occurrence, with: .incompleteList)
+            }
+
+            assertRefused(try await merge(), saying: "not complete")
+        }
+        for failure in [FakeZotero.Failure.status(500), .noAnswer(done: true)] {
             try await prepare()
             FakeZotero.fail("GET DUPL0001/children", with: failure)
 
-            assertRefused(try await merge(), saying: "")
+            assertRefused(try await merge(), saying: "Error")
         }
     }
 

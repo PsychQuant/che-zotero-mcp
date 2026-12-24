@@ -135,6 +135,13 @@ public struct ZoteroServerItem {
 
     public var itemType: String { data["itemType"] as? String ?? "" }
     public var title: String? { data["title"] as? String }
+    var isInTrash: Bool { (data["deleted"] as? Int ?? 0) != 0 }
+
+    /// Whether another answer has the same content, whatever its version number is.
+    func hasSameContent(as other: ZoteroServerItem) -> Bool {
+        func content(_ item: ZoteroServerItem) -> NSDictionary { item.data.filter { $0.key != "version" } as NSDictionary }
+        return content(self) == content(other)
+    }
 
     /// Throws when the server gave no list (a child item has none), because an empty list would remove the item from all.
     public func collections() throws -> [String] {
@@ -403,6 +410,13 @@ public class ZoteroWebAPI {
         try await delete(path: "\(libraryPath(for: target))/items/\(checked(itemKey))", version: version)
     }
 
+    /// Delete up to 50 items in one request: all of them or none. The server deletes everything below them too.
+    /// - Parameter libraryVersion: The server refuses when anything in the library changed after this version.
+    func deleteItems(itemKeys: [String], libraryVersion: Int, target: LibraryTarget = .user) async throws {
+        let keys = try itemKeys.map(checked).joined(separator: ",")
+        try await delete(path: "\(libraryPath(for: target))/items?itemKey=\(keys)", version: libraryVersion)
+    }
+
     /// Get a collection's current version from the API (needed for updates).
     public func getCollectionVersion(collectionKey: String, target: LibraryTarget = .user) async throws -> Int {
         let url = try URL(string: "\(baseURL)\(libraryPath(for: target))/collections/\(checked(collectionKey))")!
@@ -446,6 +460,59 @@ public class ZoteroWebAPI {
         }
 
         return ZoteroServerItem(key: itemKey, version: version, data: fields)
+    }
+
+    /// All attachments and notes below an item, those in the trash too, with the version of the library they were read at.
+    /// Throws when the answers do not add up to a complete list.
+    func getChildren(itemKey: String, target: LibraryTarget = .user) async throws -> (items: [ZoteroServerItem], libraryVersion: Int) {
+        let path = try "\(libraryPath(for: target))/items/\(checked(itemKey))/children?includeTrashed=1&limit=100"
+        var items: [ZoteroServerItem] = []
+        var first: (total: Int, version: Int)?
+        while true {
+            let (data, response) = try await session.data(for: makeRequest(method: "GET", url: URL(string: "\(baseURL)\(path)&start=\(items.count)")!))
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw ZoteroWebAPIError.networkError("Invalid response")
+            }
+            guard httpResponse.statusCode == 200 else {
+                throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read the child items of \(itemKey)")
+            }
+            guard let total = httpResponse.value(forHTTPHeaderField: "Total-Results").flatMap({ Int($0) }),
+                  let version = httpResponse.value(forHTTPHeaderField: "Last-Modified-Version").flatMap({ Int($0) }),
+                  let page = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                throw ZoteroWebAPIError.networkError("Cannot parse the child items of \(itemKey)")
+            }
+            for entry in page {
+                guard let key = entry["key"] as? String, let itemVersion = entry["version"] as? Int,
+                      let fields = entry["data"] as? [String: Any], fields["parentItem"] as? String == itemKey else {
+                    throw ZoteroWebAPIError.networkError("Cannot parse the child items of \(itemKey)")
+                }
+                items.append(ZoteroServerItem(key: key, version: itemVersion, data: fields))
+            }
+            let (firstTotal, firstVersion) = first ?? (total, version)
+            guard version == firstVersion else { throw ZoteroWebAPIError.itemChanged(itemKey) }
+            first = (firstTotal, firstVersion)
+            if items.count < firstTotal, !page.isEmpty { continue }
+            guard total == firstTotal, items.count == total, Set(items.map(\.key)).count == total else {
+                throw ZoteroWebAPIError.networkError("The list of child items of \(itemKey) is not complete")
+            }
+            return (items, version)
+        }
+    }
+
+    /// Whether the key can read notes. Without that permission the server leaves notes out of every list and count, but it
+    /// still deletes them together with the item above them. Access to a group library always includes its notes.
+    func canReadNotes(target: LibraryTarget = .user) async throws -> Bool {
+        guard case .user = target else { return true }
+        let (data, response) = try await session.data(for: makeRequest(method: "GET", url: URL(string: "\(baseURL)/keys/current")!))
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw ZoteroWebAPIError.networkError("Invalid response")
+        }
+        guard httpResponse.statusCode == 200 else {
+            throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read the permissions of the API key")
+        }
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let user = (json?["access"] as? [String: Any])?["user"] as? [String: Any]
+        return user?["notes"] as? Bool ?? false
     }
 
     public func getItemVersion(itemKey: String, target: LibraryTarget = .user) async throws -> Int {
@@ -707,7 +774,8 @@ public class ZoteroWebAPI {
     // MARK: - HTTP Helpers
 
     private func makeRequest(method: String, url: URL) -> URLRequest {
-        var request = URLRequest(url: url)
+        // A write or a deletion is based on what a read says, so a read never takes an older answer from a cache.
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
         request.setValue("3", forHTTPHeaderField: "Zotero-API-Version")
         request.setValue(apiKey, forHTTPHeaderField: "Zotero-API-Key")
@@ -799,6 +867,11 @@ public enum ZoteroWebAPIError: Error, LocalizedError {
     case httpError(Int, String)
     case writeFailed(String)
     case versionConflict
+
+    /// Another client changed this item, or something below it, between two reads of the same operation.
+    static func itemChanged(_ key: String) -> ZoteroWebAPIError {
+        .writeFailed("Version conflict — another client changed item \(key) in the meantime.")
+    }
 
     public var errorDescription: String? {
         switch self {

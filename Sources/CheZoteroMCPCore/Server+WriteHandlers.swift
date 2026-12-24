@@ -361,7 +361,7 @@ extension CheZoteroMCPServer {
 
         output.append("---")
         output.append("To merge a group, call with action='merge', keep_key='<key>', delete_keys=['<key1>', '<key2>']")
-        output.append("Merge will: (1) union tags and collections into keep item, (2) fill missing fields from deleted items, (3) delete the duplicate items.")
+        output.append("Merge will: (1) union tags and collections into keep item, (2) fill missing fields from deleted items, (3) move attachments and notes to keep item, (4) delete the duplicate items. It stops and deletes nothing when a step before (4) fails.")
 
         return CallTool.Result(content: [.text(output.joined(separator: "\n"))], isError: false)
     }
@@ -382,79 +382,8 @@ extension CheZoteroMCPServer {
             )
         }
 
-        if deleteKeys.contains(keepKey) {
-            return CallTool.Result(
-                content: [.text("keep_key \(keepKey) is also in delete_keys, so the item to keep would be deleted. Nothing was changed.")],
-                isError: true
-            )
-        }
-
-        // Read every item from the server before the first write: the local database may not have the latest tags,
-        // collections and fields, and what is missing here would be overwritten or deleted.
-        let primary = try await mergeableItem(keepKey, api: api, target: target)
-        var secondaries: [ZoteroServerItem] = []
-        for key in deleteKeys {
-            secondaries.append(try await mergeableItem(key, api: api, target: target))
-        }
-
-        let merge = try DuplicateDetector.computeMerge(primary: primary, secondaries: secondaries)
-
-        var output: [String] = []
-        output.append("## Merge Result")
-        output.append("Keeping: [\(keepKey)] \(primary.title ?? "(untitled)")")
-        output.append("")
-
-        // One write for all changes to the kept item, with the version it was read at
-        var changes: [String: Any] = merge.fieldsToFill
-        if !merge.addedTags.isEmpty {
-            changes["tags"] = try primary.tags() + merge.addedTags
-            output.append("Tags merged: +\(merge.addedTags.compactMap { $0["tag"] as? String }.sorted().joined(separator: ", "))")
-        }
-        if !merge.addedCollections.isEmpty {
-            changes["collections"] = try primary.collections() + merge.addedCollections
-            output.append("Collections merged: +\(merge.addedCollections.count) collection(s)")
-        }
-        if !merge.fieldsToFill.isEmpty {
-            output.append("Fields filled from duplicates: \(merge.fieldsToFill.keys.sorted().joined(separator: ", "))")
-        }
-        if !changes.isEmpty {
-            try await api.patchItem(itemKey: keepKey, fields: changes, version: primary.version, target: target)
-        }
-
-        // Delete each duplicate only if it is still as it was when it was read
-        var deletedKeys: [String] = []
-        var deleteErrors: [String] = []
-        for item in secondaries {
-            do {
-                try await api.deleteItem(itemKey: item.key, version: item.version, target: target)
-                deletedKeys.append(item.key)
-            } catch {
-                deleteErrors.append("\(item.key): \(error.localizedDescription)")
-            }
-        }
-
-        output.append("")
-        output.append("Deleted \(deletedKeys.count)/\(deleteKeys.count) duplicate(s): \(deletedKeys.joined(separator: ", "))")
-        if !deleteErrors.isEmpty {
-            output.append("Delete errors:")
-            for err in deleteErrors {
-                output.append("  - \(err)")
-            }
-        }
-        output.append("")
-        output.append("Note: Zotero desktop will sync on next cycle to reflect changes locally.")
-
-        return CallTool.Result(content: [.text(output.joined(separator: "\n"))], isError: false)
-    }
-
-    /// Reads an item for a merge. A merge carries over tags, collections and fields only, so an attachment, note or
-    /// annotation is refused: its file or text would be lost.
-    private func mergeableItem(_ key: String, api: ZoteroWebAPI, target: LibraryTarget) async throws -> ZoteroServerItem {
-        let item = try await api.getItem(itemKey: key, target: target)
-        if ["attachment", "note", "annotation"].contains(item.itemType) {
-            throw ZoteroWebAPIError.writeFailed("item \(key) is of type \(item.itemType), which cannot be merged. Nothing was changed.")
-        }
-        return item
+        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys)
+        return CallTool.Result(content: [.text(try await merge.run())], isError: false)
     }
 
     func handleAddAttachment(_ params: CallTool.Parameters) async throws -> CallTool.Result {
