@@ -251,7 +251,7 @@ The public interface of the library SHALL NOT have the functions `ZoteroWebAPI.a
 ---
 ### Requirement: A merge keeps the child items
 
-The merge action of `zotero_find_duplicates` SHALL read every attachment and note below each duplicate from the Web API, those in the trash too, before it writes. It SHALL move each of them below the kept item before it deletes a duplicate. A moved item stays the same item: its key, its file, its annotations, its text and whether it is in the trash do not change. The merge does not compare files or notes, so the kept item can have the same file twice afterwards. The result SHALL name the moved items. The merge SHALL NOT take an answer from a cache.
+The merge action of `zotero_find_duplicates` SHALL read every attachment and note below each duplicate from the Web API, those in the trash too, before it writes. It SHALL move each of them below the kept item before it deletes a duplicate. A moved item stays the same item: its key, its file, its annotations, its text and whether it is in the trash do not change. The merge does not compare files or notes, so the kept item can have the same file twice afterwards. The result SHALL name the moved items.
 
 #### Scenario: A duplicate has child items
 
@@ -282,21 +282,21 @@ The merge action of `zotero_find_duplicates` SHALL read every attachment and not
 - **WHEN** they are merged with one of the keys twice in `delete_keys`
 - **THEN** all child items are below the kept item, and one request deletes both duplicates
 
-##### Example: reads come from the server
-
-- **GIVEN** a duplicate with child items
-- **WHEN** it is merged
-- **THEN** no read request accepts an answer from a cache
-
 ---
 ### Requirement: A merge that cannot finish deletes nothing
 
-The merge SHALL write in this order: the kept item, each child item, the deletion of all duplicates in one request. When a step fails, or the server gives no answer, the merge SHALL stop and SHALL NOT start another write. It SHALL return an error that names the step and the cause, what was written to the kept item, the child items that were moved and those that are not confirmed as moved. The error SHALL say that nothing was deleted, except when the deletion itself got no clear answer: then it SHALL say that it is not known whether the duplicates were deleted. A clear answer is a refusal with a status from 400 to 499.
+The merge SHALL write in this order: the kept item, each child item, the deletion of all duplicates in one request. When a step fails, or the server gives no answer, the merge SHALL stop and SHALL NOT start another write. It SHALL return an error that names the step and the cause, what was written to the kept item, the child items that were moved and those that are not confirmed as moved. The error SHALL say that nothing was deleted, except when the deletion itself got no clear answer: then it SHALL say that it is not known whether the duplicates were deleted. A clear answer is a refusal with a status from 400 to 499. The error SHALL say that the same merge can be run again when the cause is gone or, after a deletion without a clear answer, that the merge is complete when the duplicates are gone. A merge that stops before its first write SHALL return an error that says that nothing was changed.
 
 #### Scenario: A step of a merge fails
 
 - **WHEN** a request of a merge fails or gets no answer
 - **THEN** the merge stops there, and every item that existed before still exists unless the request that got no clear answer was the deletion
+
+##### Example: read before the first write
+
+- **GIVEN** the server answers the read of the kept item, of a duplicate, of its child items or of the permissions of the API key with 500, or the connection ends without an answer
+- **WHEN** a duplicate is merged
+- **THEN** the tool returns an error with the words "Nothing was changed", and no write request is sent
 
 ##### Example: write to the kept item
 
@@ -332,7 +332,7 @@ The merge SHALL write in this order: the kept item, each child item, the deletio
 
 - **GIVEN** all child items were moved
 - **WHEN** the deletion gets no answer, or 502
-- **THEN** the tool returns an error that says that it is not known whether the server deleted the duplicates, and all child items are below the kept item
+- **THEN** the tool returns an error that says that it is not known whether the server deleted the duplicates and does not say that the same merge can be run again, and all child items are below the kept item
 
 ##### Example: deletion that the server refuses
 
@@ -362,9 +362,15 @@ After the last move and before the deletion, the merge SHALL read the child item
 - **WHEN** the merge sends the deletion
 - **THEN** the tool returns an error with the words "Version conflict", and no item is deleted
 
+##### Example: new child item below a duplicate that was checked
+
+- **GIVEN** two duplicates, and another client adds a note below the first one after the merge saw that it has no child items, and before it looks at the second one
+- **WHEN** the merge sends the deletion
+- **THEN** the tool returns an error with the words "Version conflict", and no item is deleted
+
 ##### Example: kept item is deleted, trashed or loses what it got
 
-- **GIVEN** another client deletes the kept item, puts it in the trash, or removes a tag that the merge added
+- **GIVEN** another client deletes the kept item, puts it in the trash, or removes a tag, a collection or a field that the merge added
 - **WHEN** the merge comes to the deletion
 - **THEN** the tool returns an error, no deletion is sent, and the duplicate still exists
 
@@ -373,3 +379,19 @@ After the last move and before the deletion, the merge SHALL read the child item
 - **GIVEN** two duplicates, and another client changes the title of the second one during the merge
 - **WHEN** the merge comes to the deletion
 - **THEN** the tool returns an error that names the second duplicate, and both still exist
+
+---
+### Requirement: A read never takes an answer from a cache
+
+Every read that `ZoteroWebAPI` makes with the API key of the server SHALL ask the server and SHALL NOT accept an answer from a local cache, because a write or a deletion is based on what a read says.
+
+#### Scenario: A read before a write
+
+- **WHEN** a tool reads from the Web API
+- **THEN** the request does not allow an answer from a cache
+
+##### Example: every tool that writes
+
+- **GIVEN** an item and a collection
+- **WHEN** `zotero_add_to_collection`, `zotero_set_in_my_publications`, `zotero_delete_item`, `zotero_delete_collection`, `zotero_create_collection`, `zotero_normalize_titles` or the merge action of `zotero_find_duplicates` reads before it writes
+- **THEN** none of its reads accepts an answer from a cache
