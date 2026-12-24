@@ -200,7 +200,7 @@ final class ItemWriteTests: XCTestCase {
         XCTAssertEqual(FakeZotero.writes, [])
     }
 
-    // spectra-scenario: web-api-item-writes / A read before a write / every tool that writes
+    // spectra-scenario: web-api-item-writes / A read before a write / seven tools that write
     func testNoReadAcceptsACachedAnswer() async throws {
         test = try await TestServer(local: [.init(key: "ITEM0001", fields: ["title": "The Effect Of Sleep On Memory"])])
         let item: [String: Any] = ["itemType": "journalArticle", "title": "The Effect Of Sleep On Memory", "tags": [], "collections": []]

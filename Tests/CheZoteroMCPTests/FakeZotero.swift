@@ -77,6 +77,11 @@ final class FakeZotero: URLProtocol {
         lock.withLock { events.append(Event(request: request, remaining: occurrence, change: change)) }
     }
 
+    /// Something happens on this computer right after the given request.
+    static func after(_ request: String, occurrence: Int = 1, run action: @escaping () -> Void) {
+        lock.withLock { events.append(Event(request: request, remaining: occurrence, change: action)) }
+    }
+
     static func fail(_ request: String, occurrence: Int = 1, with failure: Failure) {
         lock.withLock { events.append(Event(request: request, remaining: occurrence, failure: failure)) }
     }
@@ -237,6 +242,8 @@ struct TestServer {
         var fields: [String: String]
         var tags: [String] = []
         var collections: [String] = []
+        /// Notes below the item; `synced` is false for one that Zotero has not sent to the server yet.
+        var notes: [(key: String, synced: Bool)] = []
     }
 
     let folder: URL
@@ -254,6 +261,14 @@ struct TestServer {
             graphEngine: GraphEngine(),
             webAPI: FakeZotero.makeAPI()
         )
+    }
+
+    /// A change that a person makes in the Zotero app.
+    func changeLocally(_ sql: String) {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_open(folder.appendingPathComponent("zotero.sqlite").path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, String(cString: sqlite3_errmsg(db)))
     }
 
     func remove() { try? FileManager.default.removeItem(at: folder) }
@@ -279,7 +294,13 @@ struct TestServer {
         try run("""
             CREATE TABLE itemTypes (itemTypeID INTEGER PRIMARY KEY, typeName TEXT);
             INSERT INTO itemTypes VALUES (22, 'journalArticle');
-            CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INT, libraryID INT, key TEXT, dateAdded TEXT, dateModified TEXT);
+            CREATE TABLE libraries (libraryID INTEGER PRIMARY KEY, type TEXT);
+            INSERT INTO libraries VALUES (1, 'user'), (2, 'group');
+            CREATE TABLE groups (groupID INTEGER PRIMARY KEY, libraryID INT, name TEXT);
+            INSERT INTO groups VALUES (77, 2, 'Lab');
+            CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INT, libraryID INT, key TEXT, dateAdded TEXT, dateModified TEXT, synced INT DEFAULT 0);
+            CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INT);
+            CREATE TABLE itemNotes (itemID INTEGER PRIMARY KEY, parentItemID INT);
             CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT UNIQUE);
             CREATE TABLE itemDataValues (valueID INTEGER PRIMARY KEY, value TEXT);
             CREATE TABLE itemData (itemID INT, fieldID INT, valueID INT);
@@ -291,9 +312,17 @@ struct TestServer {
             CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, collectionName TEXT, key TEXT UNIQUE);
             CREATE TABLE collectionItems (collectionID INT, itemID INT);
             """)
+        var childID = 1000
         for (index, item) in items.enumerated() {
             let id = index + 1
-            try run("INSERT INTO items VALUES (\(id), 22, 1, '\(item.key)', '2024-01-01', '2024-01-01')")
+            try run("INSERT INTO items VALUES (\(id), 22, 1, '\(item.key)', '2024-01-01', '2024-01-01', 1)")
+            for note in item.notes {
+                childID += 1
+                try run("""
+                    INSERT INTO items VALUES (\(childID), 1, 1, '\(note.key)', '2024-01-01', '2024-01-01', \(note.synced ? 1 : 0));
+                    INSERT INTO itemNotes VALUES (\(childID), \(id));
+                    """)
+            }
             for (field, value) in item.fields {
                 try run("""
                     INSERT OR IGNORE INTO fields (fieldName) VALUES ('\(field)');

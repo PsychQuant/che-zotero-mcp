@@ -13,17 +13,21 @@ struct DuplicateMerge {
     let target: LibraryTarget
     let keepKey: String
     let duplicateKeys: [String]
+    /// The child items of an item that the Zotero app on this computer has not sent to the server yet.
+    let unsyncedChildKeys: (_ itemKey: String) throws -> [String]
 
     /// The Web API takes at most this many keys in one request.
     static let maximumDuplicates = 50
 
     /// - Parameter deleteKeys: A key that is listed twice counts once.
-    init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String]) {
+    init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String],
+         unsyncedChildKeys: @escaping (_ itemKey: String) throws -> [String]) {
         self.api = api
         self.target = target
         self.keepKey = keepKey
         var seen = Set<String>()
         duplicateKeys = deleteKeys.filter { seen.insert($0).inserted }
+        self.unsyncedChildKeys = unsyncedChildKeys
     }
 
     /// Returns the report of a merge that was completed. Throws `NotStarted` when it stopped before the first write, and
@@ -83,6 +87,7 @@ struct DuplicateMerge {
         guard try await api.canReadNotes(target: target) else {
             throw Refusal("The API key has no access to notes, so notes of a duplicate would be deleted unseen. Allow it at https://www.zotero.org/settings/keys.")
         }
+        try requireSyncedChildren()
         var children: [ZoteroServerItem] = []
         for key in duplicateKeys { children += try await api.getChildren(itemKey: key, target: target).items }
         return (kept, duplicates, children, try DuplicateDetector.computeMerge(primary: kept, secondaries: duplicates))
@@ -118,14 +123,31 @@ struct DuplicateMerge {
         }
         for duplicate in duplicates {
             guard try await mergeableItem(duplicate.key).hasSameContent(as: duplicate) else {
-                throw ZoteroWebAPIError.itemChanged(duplicate.key)
+                throw ItemChanged(key: duplicate.key)
             }
         }
         let left = try DuplicateDetector.computeMerge(primary: try await keptItem(), secondaries: duplicates)
         guard left.addedTags.isEmpty, left.addedCollections.isEmpty, left.fieldsToFill.isEmpty, let version = versions.first else {
-            throw ZoteroWebAPIError.itemChanged(keepKey)
+            throw ItemChanged(key: keepKey)
         }
+        try requireSyncedChildren()
         return version
+    }
+
+    /// The server cannot move a child item that it does not know, and the Zotero app deletes it with the duplicate at the
+    /// next sync.
+    private func requireSyncedChildren() throws {
+        for key in duplicateKeys {
+            let unsynced: [String]
+            do {
+                unsynced = try unsyncedChildKeys(key)
+            } catch {
+                throw Refusal("The local Zotero database cannot be read (\(error.localizedDescription)), so it is not known whether \(key) has child items that Zotero has not synced yet. If Zotero is open, let it sync and close it.")
+            }
+            guard unsynced.isEmpty else {
+                throw Refusal("Zotero has not synced these child items of \(key) yet, so they would be lost: \(unsynced.joined(separator: ", ")). Sync Zotero first.")
+            }
+        }
     }
 
     // MARK: - Reporting
@@ -206,7 +228,11 @@ struct DuplicateMerge {
             if let unknown, !isRefusal { lines.append(unknown) }
             var mayBeDeleted = false
             if case .deleting = progress.step { mayBeDeleted = !isRefusal }
-            if !mayBeDeleted { lines.append("Nothing was deleted by this merge.") }
+            if case .checking = progress.step, progress.writtenToKept.isEmpty, progress.moved.isEmpty {
+                lines.append("Nothing was changed.")
+            } else if !mayBeDeleted {
+                lines.append("Nothing was deleted by this merge.")
+            }
             if !progress.writtenToKept.isEmpty {
                 lines.append("Written to \(keepKey): \(progress.writtenToKept.joined(separator: ", "))")
             }

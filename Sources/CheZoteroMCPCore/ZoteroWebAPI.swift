@@ -493,7 +493,7 @@ public class ZoteroWebAPI {
                 items.append(ZoteroServerItem(key: key, version: itemVersion, data: fields))
             }
             let (firstTotal, firstVersion) = first ?? (total, version)
-            guard version == firstVersion else { throw ZoteroWebAPIError.itemChanged(itemKey) }
+            guard version == firstVersion else { throw ItemChanged(key: itemKey) }
             first = (firstTotal, firstVersion)
             if items.count < firstTotal, !page.isEmpty { continue }
             guard total == firstTotal, items.count == total else {
@@ -872,11 +872,6 @@ public enum ZoteroWebAPIError: Error, LocalizedError {
     case writeFailed(String)
     case versionConflict
 
-    /// Another client changed this item, or something below it, between two reads of the same operation.
-    static func itemChanged(_ key: String) -> ZoteroWebAPIError {
-        .writeFailed("Version conflict — another client changed item \(key) in the meantime.")
-    }
-
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey:
@@ -893,6 +888,12 @@ public enum ZoteroWebAPIError: Error, LocalizedError {
             return "Version conflict — another client changed this item or collection after it was read, so this write was not made. Try again."
         }
     }
+}
+
+/// Another client changed this item, or something below it, between two reads of the same operation.
+struct ItemChanged: LocalizedError {
+    let key: String
+    var errorDescription: String? { "Version conflict — another client changed item \(key) in the meantime." }
 }
 
 // MARK: - MD5 Hash Helper

@@ -1,4 +1,5 @@
 import MCP
+import SQLite3
 import XCTest
 @testable import CheZoteroMCPCore
 
@@ -24,9 +25,9 @@ final class MergeChildItemsTests: XCTestCase {
     }
 
     /// The kept item with one file, and one duplicate with a file, an annotation in that file, and a note.
-    private func prepare(_ more: [String: [String: Any]] = [:], keyCanReadNotes: Bool = true) async throws {
+    private func prepare(_ more: [String: [String: Any]] = [:], keyCanReadNotes: Bool = true, local: [TestServer.LocalItem] = []) async throws {
         test?.remove()
-        test = try await TestServer(local: [])
+        test = try await TestServer(local: local)
         FakeZotero.reset([
             "KEEP0001": Self.kept,
             "KEEPFILE": Self.file(below: "KEEP0001"),
@@ -114,6 +115,7 @@ final class MergeChildItemsTests: XCTestCase {
             XCTAssertTrue(answer.isError, "\(failure): \(answer.text)")
             XCTAssertEqual(FakeZotero.writes, ["PATCH KEEP0001"], "\(failure)")
             XCTAssertEqual(FakeZotero.children("DUPL0001"), ["FILE0001", "NOTE0001"], "\(failure)")
+            XCTAssertTrue(answer.text.contains("can be run again"), answer.text)
             assertEverythingExists([], "\(failure)")
         }
     }
@@ -129,6 +131,7 @@ final class MergeChildItemsTests: XCTestCase {
             XCTAssertTrue(answer.isError, "\(failure): \(answer.text)")
             XCTAssertFalse(FakeZotero.writes.contains { $0.hasPrefix("DELETE") }, "\(failure)")
             assertEverythingExists([], "\(failure)")
+            XCTAssertTrue(answer.text.contains("Written to KEEP0001: tags"), answer.text)
             XCTAssertTrue(answer.text.contains("Moved to KEEP0001: FILE0001"), answer.text)
             XCTAssertTrue(answer.text.contains("Not confirmed as moved: NOTE0001"), answer.text)
             XCTAssertTrue(answer.text.contains("Nothing was deleted"), answer.text)
@@ -192,6 +195,7 @@ final class MergeChildItemsTests: XCTestCase {
             XCTAssertTrue(answer.text.contains("not known whether the server deleted them"), "\(failure): \(answer.text)")
             XCTAssertFalse(answer.text.contains("Nothing was deleted"), answer.text)
             XCTAssertFalse(answer.text.contains("can be run again"), answer.text)
+            XCTAssertTrue(answer.text.contains("the merge is complete"), answer.text)
             XCTAssertEqual(FakeZotero.children("KEEP0001"), ["KEEPFILE", "FILE0001", "NOTE0001"])
         }
     }
@@ -272,10 +276,7 @@ final class MergeChildItemsTests: XCTestCase {
         FakeZotero.reset(["KEEP0001": Self.kept, "DUPL0001": Self.kept])
         FakeZotero.change("KEEP0001", to: nil, after: "GET DUPL0001")
 
-        let answer = try await merge()
-
-        XCTAssertTrue(answer.isError, answer.text)
-        XCTAssertEqual(FakeZotero.writes, [])
+        assertRefused(try await merge(), saying: "404")
         XCTAssertNotNil(FakeZotero.item("DUPL0001"))
     }
 
@@ -289,6 +290,76 @@ final class MergeChildItemsTests: XCTestCase {
         XCTAssertTrue(answer.isError, answer.text)
         XCTAssertTrue(answer.text.contains("DUPL0002"), answer.text)
         assertEverythingExists(["DUPL0002"])
+    }
+
+    // MARK: - Child items that only the Zotero app has
+
+    private static func local(_ notes: [(key: String, synced: Bool)]) -> [TestServer.LocalItem] {
+        [.init(key: "DUPL0001", fields: ["title": "A"], notes: notes)]
+    }
+
+    // spectra-scenario: web-api-item-writes / The Zotero app has child items that the server does not know / new note that is not synced yet
+    func testMergeIsRefusedWhenAChildItemIsNotSyncedYet() async throws {
+        try await prepare(local: Self.local([("NOTE0001", true), ("LOCAL001", false)]))
+
+        let answer = try await merge()
+
+        assertRefused(answer, saying: "LOCAL001")
+        XCTAssertTrue(answer.text.contains("Sync"), answer.text)
+        assertEverythingExists()
+    }
+
+    // spectra-scenario: web-api-item-writes / The Zotero app has child items that the server does not know / new note during the merge
+    func testNothingIsDeletedWhenAChildItemIsAddedInTheZoteroAppDuringTheMerge() async throws {
+        try await prepare(local: Self.local([("NOTE0001", true)]))
+        let server = test!
+        FakeZotero.after("PATCH NOTE0001") {
+            server.changeLocally("INSERT INTO items VALUES (2000, 1, 1, 'LOCAL001', '', '', 0); INSERT INTO itemAttachments VALUES (2000, 1)")
+        }
+
+        let answer = try await merge()
+
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("LOCAL001"), answer.text)
+        assertEverythingExists()
+    }
+
+    // spectra-scenario: web-api-item-writes / The Zotero app has child items that the server does not know / move that the Zotero app has not seen yet
+    func testAChildItemThatWasMovedOnTheServerOnlyDoesNotStopTheMerge() async throws {
+        try await prepare(["NOTE0001": Self.note(below: "KEEP0001")], local: Self.local([("NOTE0001", true)]))
+
+        let answer = try await merge()
+
+        XCTAssertFalse(answer.isError, answer.text)
+        XCTAssertNil(FakeZotero.item("DUPL0001"))
+    }
+
+    // spectra-scenario: web-api-item-writes / The Zotero app has child items that the server does not know / database that cannot be read
+    func testMergeIsRefusedWhenTheLocalDatabaseIsLocked() async throws {
+        try await prepare(local: Self.local([("NOTE0001", true)]))
+        var zotero: OpaquePointer?
+        defer { sqlite3_close(zotero) }
+        XCTAssertEqual(sqlite3_open(test.folder.appendingPathComponent("zotero.sqlite").path, &zotero), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(zotero, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+
+        let answer = try await merge()
+
+        assertRefused(answer, saying: "locked")
+        XCTAssertTrue(answer.text.contains("close it"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / The Zotero app has child items that the server does not know / same key in another library
+    func testUnsyncedChildItemsAreLookedUpInTheLibraryOfTheMerge() async throws {
+        test = try await TestServer(local: Self.local([("LOCAL001", false)]))
+        test.changeLocally("""
+            INSERT INTO items VALUES (3000, 22, 2, 'DUPL0001', '', '', 1), (3001, 1, 2, 'GROUP001', '', '', 0);
+            INSERT INTO itemNotes VALUES (3001, 3000)
+            """)
+        let reader = try ZoteroReader(dbPath: test.folder.appendingPathComponent("zotero.sqlite").path)
+
+        XCTAssertEqual(try reader.unsyncedChildKeys(itemKey: "DUPL0001", target: .user), ["LOCAL001"])
+        XCTAssertEqual(try reader.unsyncedChildKeys(itemKey: "DUPL0001", target: .group(77)), ["GROUP001"])
+        XCTAssertEqual(try reader.unsyncedChildKeys(itemKey: "DUPL0001", target: .group(78)), [])
     }
 
     // MARK: - What a merge refuses before it writes
@@ -324,6 +395,11 @@ final class MergeChildItemsTests: XCTestCase {
 
             assertRefused(try await merge(), saying: "not complete")
         }
+        try await prepare(Dictionary(uniqueKeysWithValues: (0..<150).map { (String(format: "N%07d", $0), Self.note(below: "DUPL0001")) }))
+        FakeZotero.change("OTHER001", to: ["title": "B"], after: "GET DUPL0001/children")
+        let changed = try await merge()
+        assertRefused(changed, saying: "Version conflict")
+        XCTAssertFalse(changed.text.contains("Write failed"), changed.text)
         try await prepare()
         FakeZotero.fail("GET DUPL0001/children", with: .status(500))
 
@@ -340,6 +416,14 @@ final class MergeChildItemsTests: XCTestCase {
                 assertRefused(try await merge(), saying: "Error")
             }
         }
+    }
+
+    // spectra-scenario: web-api-item-writes / A step of a merge fails / missing parameter
+    func testAMissingParameterSaysThatNothingWasChanged() async throws {
+        try await prepare()
+
+        assertRefused(try await merge(deleting: []), saying: "delete_keys")
+        assertRefused(try await merge(into: ""), saying: "keep_key")
     }
 
     // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / more than 50 duplicates

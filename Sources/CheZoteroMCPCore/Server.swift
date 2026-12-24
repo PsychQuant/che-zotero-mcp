@@ -823,7 +823,7 @@ public class CheZoteroMCPServer {
                 ),
                 Tool(
                     name: "zotero_find_duplicates",
-                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives with merged tags/collections/fields and all attachments and notes, delete_keys are removed. Always scan first, confirm with user, then merge.",
+                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives with merged tags/collections/fields and all attachments and notes, delete_keys are removed. Always scan first, confirm with user, sync Zotero, then merge.",
                     inputSchema: .object([
                         "type": .string("object"),
                         "properties": .object([

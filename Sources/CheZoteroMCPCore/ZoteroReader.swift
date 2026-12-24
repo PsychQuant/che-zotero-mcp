@@ -338,6 +338,39 @@ public class ZoteroReader {
 
     // MARK: - Collections
 
+    /// The attachments and notes directly below an item that have changes which Zotero has not sent to the server yet: new
+    /// ones, and ones that were changed or moved there. Zotero deletes them too when it learns that the item was deleted.
+    func unsyncedChildKeys(itemKey: String, target: LibraryTarget) throws -> [String] {
+        let sql = """
+            SELECT child.key
+            FROM items child
+            LEFT JOIN itemAttachments a ON a.itemID = child.itemID
+            LEFT JOIN itemNotes n ON n.itemID = child.itemID
+            JOIN items parent ON parent.itemID = COALESCE(a.parentItemID, n.parentItemID)
+            JOIN libraries l ON l.libraryID = parent.libraryID
+            LEFT JOIN groups g ON g.libraryID = l.libraryID
+            WHERE parent.key = ?1 AND child.synced = 0
+              AND CASE WHEN ?2 IS NULL THEN l.type = 'user' ELSE g.groupID = ?2 END
+            ORDER BY child.key
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, itemKey, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        if case .group(let groupID) = target { sqlite3_bind_int64(stmt, 2, Int64(groupID)) }
+
+        var keys: [String] = []
+        while true {
+            switch sqlite3_step(stmt) {
+            case SQLITE_ROW: keys.append(String(cString: sqlite3_column_text(stmt, 0)))
+            case SQLITE_DONE: return keys
+            default: throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))
+            }
+        }
+    }
+
     /// List all collections. When libraryID is nil, returns collections from all libraries.
     public func getCollections(libraryID: Int? = nil) throws -> [ZoteroCollection] {
         let libFilter = libraryID != nil ? "WHERE c.libraryID = ?1" : ""

@@ -369,7 +369,7 @@ extension CheZoteroMCPServer {
     private func handleDuplicateMerge(_ params: CallTool.Parameters, api: ZoteroWebAPI, target: LibraryTarget = .user) async throws -> CallTool.Result {
         guard let keepKey = params.arguments?["keep_key"]?.stringValue, !keepKey.isEmpty else {
             return CallTool.Result(
-                content: [.text("merge requires keep_key parameter.")],
+                content: [.text("merge requires keep_key parameter. Nothing was changed.")],
                 isError: true
             )
         }
@@ -377,12 +377,14 @@ extension CheZoteroMCPServer {
         let deleteKeys = extractStringArray(params.arguments?["delete_keys"])
         if deleteKeys.isEmpty {
             return CallTool.Result(
-                content: [.text("merge requires delete_keys parameter (array of item keys to merge and delete).")],
+                content: [.text("merge requires delete_keys parameter (array of item keys to merge and delete). Nothing was changed.")],
                 isError: true
             )
         }
 
-        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys)
+        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys) { [reader] key in
+            try reader.unsyncedChildKeys(itemKey: key, target: target)
+        }
         return CallTool.Result(content: [.text(try await merge.run())], isError: false)
     }
 
