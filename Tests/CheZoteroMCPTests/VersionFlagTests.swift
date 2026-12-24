@@ -32,4 +32,18 @@ final class VersionFlagTests: XCTestCase {
         XCTAssertEqual(String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), [])
     }
+
+    // spectra-scenario: command-line / A release changes the number / no second number in the source
+    func testTheSourceContainsTheVersionOnce() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+
+        let withNumber = try files.filter {
+            try String(contentsOf: $0, encoding: .utf8).range(of: #""[^"\n]*\d+\.\d+\.\d+[^"\n]*""#, options: .regularExpression) != nil
+        }
+
+        XCTAssertEqual(withNumber.map(\.lastPathComponent), ["Version.swift"])
+    }
 }
