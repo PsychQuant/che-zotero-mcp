@@ -85,8 +85,8 @@ final class ItemWriteTests: XCTestCase {
         ])
     }
 
-    private func merge() async throws -> (text: String, isError: Bool) {
-        try await test.call("zotero_find_duplicates", ["action": "merge", "keep_key": "KEEP0001", "delete_keys": ["DUPL0001"]])
+    private func merge(deleting keys: [Value] = ["DUPL0001"]) async throws -> (text: String, isError: Bool) {
+        try await test.call("zotero_find_duplicates", ["action": "merge", "keep_key": "KEEP0001", "delete_keys": .array(keys)])
     }
 
     // spectra-scenario: web-api-item-writes / The local database is behind / unsynced content of both items is kept
@@ -126,6 +126,16 @@ final class ItemWriteTests: XCTestCase {
 
         XCTAssertNotNil(FakeZotero.item("DUPL0001"))
         XCTAssertTrue(answer.text.contains("DUPL0001: Version conflict"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item is listed for deletion / kept key among the keys to delete
+    func testMergeRefusesToDeleteTheKeptItem() async throws {
+        try await prepareMerge()
+
+        let answer = try await merge(deleting: ["DUPL0001", "KEEP0001"])
+
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertEqual(FakeZotero.writes, [])
     }
 
     /// A merge does not carry over a file or the text of a note, so deleting one would lose it.

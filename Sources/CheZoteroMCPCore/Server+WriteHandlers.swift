@@ -382,6 +382,13 @@ extension CheZoteroMCPServer {
             )
         }
 
+        if deleteKeys.contains(keepKey) {
+            return CallTool.Result(
+                content: [.text("keep_key \(keepKey) is also in delete_keys, so the item to keep would be deleted. Nothing was changed.")],
+                isError: true
+            )
+        }
+
         // Read every item from the server before the first write: the local database may not have the latest tags,
         // collections and fields, and what is missing here would be overwritten or deleted.
         let primary = try await mergeableItem(keepKey, api: api, target: target)
