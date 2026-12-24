@@ -191,6 +191,7 @@ final class MergeChildItemsTests: XCTestCase {
             XCTAssertTrue(answer.isError, answer.text)
             XCTAssertTrue(answer.text.contains("not known whether the server deleted them"), "\(failure): \(answer.text)")
             XCTAssertFalse(answer.text.contains("Nothing was deleted"), answer.text)
+            XCTAssertFalse(answer.text.contains("can be run again"), answer.text)
             XCTAssertEqual(FakeZotero.children("KEEP0001"), ["KEEPFILE", "FILE0001", "NOTE0001"])
         }
     }
@@ -235,11 +236,26 @@ final class MergeChildItemsTests: XCTestCase {
         }
     }
 
+    // spectra-scenario: web-api-item-writes / The library changes during a merge / new child item below a duplicate that was checked
+    func testAChildItemThatIsAddedWhileTheNextDuplicateIsCheckedIsNotDeleted() async throws {
+        try await prepare(["DUPL0002": Self.duplicate])
+        FakeZotero.change("NOTE0002", to: Self.note(below: "DUPL0001"), after: "GET DUPL0001/children", occurrence: 2)
+
+        let answer = try await merge(deleting: ["DUPL0001", "DUPL0002"])
+
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("Version conflict"), answer.text)
+        assertEverythingExists(["DUPL0002", "NOTE0002"])
+    }
+
     // spectra-scenario: web-api-item-writes / The library changes during a merge / kept item is deleted, trashed or loses what it got
     func testNothingIsDeletedWhenTheKeptItemIsNoLongerWhatTheMergeMade() async throws {
-        let changes: [(String, [String: Any]?)] = [("deleted", nil), ("in the trash", ["deleted": 1]), ("without the tag", ["tags": [["tag": "kept"]]])]
+        let changes: [(String, [String: Any]?)] = [
+            ("deleted", nil), ("in the trash", ["deleted": 1]), ("without the tag", ["tags": [["tag": "kept"]]]),
+            ("without the collection", ["collections": ["AAAA1111"]]), ("without the field", ["volume": ""]),
+        ]
         for (name, change) in changes {
-            try await prepare()
+            try await prepare(["DUPL0001": Self.duplicate.merging(["collections": ["BBBB2222"], "volume": "7"]) { $1 }])
             FakeZotero.change("KEEP0001", to: change, after: "PATCH NOTE0001")
 
             let answer = try await merge()
@@ -280,6 +296,7 @@ final class MergeChildItemsTests: XCTestCase {
     private func assertRefused(_ answer: (text: String, isError: Bool), saying words: String, line: UInt = #line) {
         XCTAssertTrue(answer.isError, answer.text, line: line)
         XCTAssertTrue(answer.text.contains(words), answer.text, line: line)
+        XCTAssertTrue(answer.text.contains("Nothing was changed"), answer.text, line: line)
         XCTAssertEqual(FakeZotero.writes, [], line: line)
     }
 
@@ -307,11 +324,21 @@ final class MergeChildItemsTests: XCTestCase {
 
             assertRefused(try await merge(), saying: "not complete")
         }
-        for failure in [FakeZotero.Failure.status(500), .noAnswer(done: true)] {
-            try await prepare()
-            FakeZotero.fail("GET DUPL0001/children", with: failure)
+        try await prepare()
+        FakeZotero.fail("GET DUPL0001/children", with: .status(500))
 
-            assertRefused(try await merge(), saying: "Error")
+        assertRefused(try await merge(), saying: "500")
+    }
+
+    // spectra-scenario: web-api-item-writes / A step of a merge fails / read before the first write
+    func testAFailedReadBeforeTheFirstWriteSaysThatNothingWasChanged() async throws {
+        for request in ["GET KEEP0001", "GET DUPL0001", "GET /keys/current", "GET DUPL0001/children"] {
+            for failure in [FakeZotero.Failure.status(500), .noAnswer(done: true)] {
+                try await prepare()
+                FakeZotero.fail(request, with: failure)
+
+                assertRefused(try await merge(), saying: "Error")
+            }
         }
     }
 
@@ -321,14 +348,5 @@ final class MergeChildItemsTests: XCTestCase {
         try await prepare(Dictionary(uniqueKeysWithValues: keys.map { ($0, Self.duplicate) }))
 
         assertRefused(try await merge(deleting: keys), saying: "50")
-    }
-
-    // spectra-scenario: web-api-item-writes / A duplicate has child items / reads come from the server
-    func testReadsDoNotAcceptACachedAnswer() async throws {
-        try await prepare()
-
-        _ = try await merge()
-
-        XCTAssertEqual(FakeZotero.readsThatAcceptACachedAnswer, 0)
     }
 }

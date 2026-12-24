@@ -40,7 +40,7 @@ final class FakeZotero: URLProtocol {
     private static var writeLog: [String] = []
     private static var events: [Event] = []
     private static var notesAccess = true
-    private static var cachedReads = 0
+    private static var readCount = (fromServer: 0, fromCacheAllowed: 0)
 
     static func reset(_ data: [String: [String: Any]], keyCanReadNotes: Bool = true) {
         lock.withLock {
@@ -49,14 +49,14 @@ final class FakeZotero: URLProtocol {
             writeLog = []
             events = []
             notesAccess = keyCanReadNotes
-            cachedReads = 0
+            readCount = (0, 0)
         }
     }
 
     static func item(_ key: String) -> Item? { lock.withLock { items[key] } }
     static var writes: [String] { lock.withLock { writeLog } }
-    /// How many reads would have accepted an answer from a cache.
-    static var readsThatAcceptACachedAnswer: Int { lock.withLock { cachedReads } }
+    /// How many reads asked for an answer of the server only, and how many would have taken one from a cache.
+    static var reads: (fromServer: Int, fromCacheAllowed: Int) { lock.withLock { readCount } }
 
     /// The keys of the items directly below an item.
     static func children(_ key: String) -> Set<String> {
@@ -114,7 +114,9 @@ final class FakeZotero: URLProtocol {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let method = request.httpMethod ?? "GET"
         let parameters = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
-        if method == "GET", request.cachePolicy != .reloadIgnoringLocalCacheData { cachedReads += 1 }
+        if method == "GET" {
+            if request.cachePolicy == .reloadIgnoringLocalCacheData { readCount.fromServer += 1 } else { readCount.fromCacheAllowed += 1 }
+        }
 
         let library = "/users/\(userID)"
         let path = ["\(library)/items/", "\(library)/collections/"].first(where: url.path.hasPrefix).map { String(url.path.dropFirst($0.count)) }

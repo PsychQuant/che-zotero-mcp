@@ -7,9 +7,10 @@
   - The semantic search model is cached in the same place as in 1.17.2. If you built from source with an `mlx-swift-lm` newer than 2.30.6, the model may be downloaded once more.
   - In an existing clone, `git pull` replaces your own ignored `Package.resolved` with the one in the repository.
 - `zotero_find_duplicates` with `action='merge'` no longer deletes the attachments and notes of the duplicates (#7). It moves them to the kept item, those in the trash too, and deletes the duplicates in one request at the end.
-  - When a step fails, or the server gives no clear answer, the merge stops with an error that lists what was done. The same merge can be run again.
+  - When a step fails, or the server gives no clear answer, the merge stops with an error that lists what was done. When the cause is gone, the same merge can be run again.
   - The kept item may have the same PDF twice after a merge; files are not compared.
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
+  - Reads from the Zotero Web API no longer take an answer from a local cache.
 
 ## [1.17.2] - 2026-04-14
 

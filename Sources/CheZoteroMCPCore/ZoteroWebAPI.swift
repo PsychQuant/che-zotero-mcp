@@ -467,6 +467,7 @@ public class ZoteroWebAPI {
     func getChildren(itemKey: String, target: LibraryTarget = .user) async throws -> (items: [ZoteroServerItem], libraryVersion: Int) {
         let path = try "\(libraryPath(for: target))/items/\(checked(itemKey))/children?includeTrashed=1&limit=100"
         var items: [ZoteroServerItem] = []
+        var keys = Set<String>()
         var first: (total: Int, version: Int)?
         while true {
             let (data, response) = try await session.data(for: makeRequest(method: "GET", url: URL(string: "\(baseURL)\(path)&start=\(items.count)")!))
@@ -486,13 +487,16 @@ public class ZoteroWebAPI {
                       let fields = entry["data"] as? [String: Any], fields["parentItem"] as? String == itemKey else {
                     throw ZoteroWebAPIError.networkError("Cannot parse the child items of \(itemKey)")
                 }
+                guard keys.insert(try checked(key)).inserted else {
+                    throw ZoteroWebAPIError.networkError("The list of child items of \(itemKey) is not complete")
+                }
                 items.append(ZoteroServerItem(key: key, version: itemVersion, data: fields))
             }
             let (firstTotal, firstVersion) = first ?? (total, version)
             guard version == firstVersion else { throw ZoteroWebAPIError.itemChanged(itemKey) }
             first = (firstTotal, firstVersion)
             if items.count < firstTotal, !page.isEmpty { continue }
-            guard total == firstTotal, items.count == total, Set(items.map(\.key)).count == total else {
+            guard total == firstTotal, items.count == total else {
                 throw ZoteroWebAPIError.networkError("The list of child items of \(itemKey) is not complete")
             }
             return (items, version)
@@ -774,7 +778,7 @@ public class ZoteroWebAPI {
     // MARK: - HTTP Helpers
 
     private func makeRequest(method: String, url: URL) -> URLRequest {
-        // A write or a deletion is based on what a read says, so a read never takes an older answer from a cache.
+        // A write or a deletion is based on what a read says, so no read takes an older answer from a cache.
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
         request.setValue("3", forHTTPHeaderField: "Zotero-API-Version")

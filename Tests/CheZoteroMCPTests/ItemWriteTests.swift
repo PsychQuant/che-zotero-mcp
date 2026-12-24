@@ -136,6 +136,7 @@ final class ItemWriteTests: XCTestCase {
         let answer = try await merge(deleting: ["DUPL0001", "KEEP0001"])
 
         XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertFalse(answer.text.contains("Write failed"), answer.text)
         XCTAssertEqual(FakeZotero.writes, [])
     }
 
@@ -197,6 +198,29 @@ final class ItemWriteTests: XCTestCase {
             XCTAssertTrue(answer.text.contains("404") && answer.text.contains("ITEM0001"), "\(tool): \(answer.text)")
         }
         XCTAssertEqual(FakeZotero.writes, [])
+    }
+
+    // spectra-scenario: web-api-item-writes / A read before a write / every tool that writes
+    func testNoReadAcceptsACachedAnswer() async throws {
+        test = try await TestServer(local: [.init(key: "ITEM0001", fields: ["title": "The Effect Of Sleep On Memory"])])
+        let item: [String: Any] = ["itemType": "journalArticle", "title": "The Effect Of Sleep On Memory", "tags": [], "collections": []]
+        let calls: [(String, [String: Value])] = [
+            ("zotero_add_to_collection", ["item_key": "ITEM0001", "collection_key": "CCCC3333"]),
+            ("zotero_set_in_my_publications", ["item_key": "ITEM0001"]),
+            ("zotero_delete_item", ["item_key": "ITEM0001"]),
+            ("zotero_delete_collection", ["collection_key": "COLL0001"]),
+            ("zotero_create_collection", ["name": "Reading"]),
+            ("zotero_normalize_titles", ["item_keys": ["ITEM0001"], "dry_run": false]),
+            ("zotero_find_duplicates", ["action": "merge", "keep_key": "ITEM0001", "delete_keys": ["ITEM0002"]]),
+        ]
+        for (tool, arguments) in calls {
+            FakeZotero.reset(["ITEM0001": item, "ITEM0002": item, "COLL0001": ["name": "Reading"]])
+
+            _ = try await test.call(tool, arguments)
+
+            XCTAssertGreaterThan(FakeZotero.reads.fromServer, 0, tool)
+            XCTAssertEqual(FakeZotero.reads.fromCacheAllowed, 0, tool)
+        }
     }
 
     // spectra-scenario: web-api-item-writes / A key with other characters / kept item under another spelling
