@@ -12,6 +12,8 @@
   - A merge is refused while Zotero has attachments or notes below a duplicate that it has not synced yet, because the next sync would delete them. Let Zotero sync, then quit it, then merge: Zotero locks its database while it is open.
   - The check looks in the data folder that Zotero uses, in every profile, not only in `~/Zotero`, and the merge stops when that folder is not certain (#21).
   - A merge is also refused while Zotero has changes to the item to keep that it has not synced yet, such as putting it in the trash (#21).
+  - The kept item now gets everything that it lacks and a duplicate has, such as authors, `extra` and related items, and not only twelve of the fields (#10). Where both have a value, the kept item's stays and the result lists the other one.
+  - When the kept item cannot have a field of a duplicate, for example because the item types differ, the merge stops before it writes anything and lists the values (#13). The new parameter `drop_fields` names the fields that may be lost.
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
   - Reads from the Zotero Web API no longer take an answer from a local cache.
 

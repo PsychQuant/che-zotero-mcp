@@ -1,0 +1,142 @@
+// Sources/CheZoteroMCPCore/MergedContent.swift
+//
+// What a merge of duplicates does with their content: tags, collections, fields, creators and relations.
+// Attachments and notes are items of their own; see DuplicateMerge.swift.
+
+import Foundation
+
+/// Goes through everything that the server gives for each duplicate, not through a list of known fields: a value that the
+/// kept item does not get is in one of the lists here, so it is never deleted without a word.
+struct MergedContent {
+    /// A value of a duplicate, for the caller to read.
+    struct Value {
+        let itemKey: String
+        let field: String
+        let value: Any
+
+        var text: String { "\(itemKey) \(field): \(MergedContent.text(of: value))" }
+    }
+
+    /// The new values of the kept item, each one complete. Empty when it has everything already.
+    private(set) var changes: [String: Any] = [:]
+    private(set) var addedTags: [String] = []
+    private(set) var addedCollections: [String] = []
+    /// The kept item has a value of its own, which stays.
+    private(set) var different: [Value] = []
+    /// The kept item cannot have the field.
+    private(set) var withoutPlace: [Value] = []
+    /// The caller does not want the field.
+    private(set) var leftOut: [Value] = []
+
+    /// Not content of its own: what makes the item this item, and the lists that are merged by themselves.
+    private static let notFields: Set<String> = ["key", "version", "itemType", "dateAdded", "dateModified", "deleted", "parentItem", "tags", "collections"]
+
+    static func fieldNames(of item: ZoteroServerItem) -> Set<String> { Set(item.data.keys).subtracting(notFields) }
+
+    /// Works on the server's content, not the local database's, because the result is written back to the server.
+    init(kept: ZoteroServerItem, duplicates: [ZoteroServerItem], leavingOut: Set<String> = []) throws {
+        // A tag that several items have stays as the first one has it
+        var tagNames = Set(try kept.tags().compactMap { $0["tag"] as? String })
+        let newTags = try duplicates.flatMap { try $0.tags() }
+            .filter { ($0["tag"] as? String).map { tagNames.insert($0).inserted } ?? false }
+        if !newTags.isEmpty { changes["tags"] = try kept.tags() + newTags }
+        addedTags = newTags.compactMap { $0["tag"] as? String }.sorted()
+
+        var collectionKeys = Set(try kept.collections())
+        addedCollections = try duplicates.flatMap { try $0.collections() }.filter { collectionKeys.insert($0).inserted }
+        if !addedCollections.isEmpty { changes["collections"] = try kept.collections() + addedCollections }
+
+        let mergedKeys = [kept.key] + duplicates.map(\.key)
+        for duplicate in duplicates {
+            for field in Self.fieldNames(of: duplicate).sorted() {
+                let value = Value(itemKey: duplicate.key, field: field, value: duplicate.data[field]!)
+                let keptValue = changes[field] ?? kept.data[field]
+                if Self.isEmpty(value.value) || Self.isSame(value.value, keptValue) { continue }
+
+                if leavingOut.contains(field) {
+                    leftOut.append(value)
+                } else if field == "relations" {
+                    try addRelations(of: duplicate, to: kept, except: mergedKeys)
+                } else if field == "extra", let text = value.value as? String, let keptText = keptValue as? String, !Self.isEmpty(keptText) {
+                    addLines(of: text, to: keptText, from: duplicate.key)
+                } else if let keptValue, !Self.isEmpty(keptValue) {
+                    different.append(value)
+                } else if field != "inPublications", keptValue != nil || duplicate.itemType == kept.itemType {
+                    // The server lists every field of the item's type, empty ones too
+                    changes[field] = value.value
+                } else {
+                    withoutPlace.append(value)
+                }
+            }
+        }
+    }
+
+    // MARK: - Fields with several values
+
+    /// `extra` holds lines such as `Citation Key: smith2020`. A line that is missing is added; a line whose label the kept
+    /// item has with another value is not, because a label is meant to be there once.
+    private mutating func addLines(of text: String, to keptText: String, from itemKey: String) {
+        func lines(_ text: String) -> [String] {
+            text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        let keptLines = Set(lines(keptText))
+        let keptLabels = Set(keptLines.compactMap(Self.label))
+        let missing = lines(text).filter { !keptLines.contains($0) }
+        let conflicts = missing.filter { Self.label($0).map(keptLabels.contains) ?? false }
+        let added = missing.filter { !(Self.label($0).map(keptLabels.contains) ?? false) }
+
+        if !added.isEmpty { changes["extra"] = ([keptText] + added).joined(separator: "\n") }
+        if !conflicts.isEmpty { different.append(Value(itemKey: itemKey, field: "extra", value: conflicts.joined(separator: "\n"))) }
+    }
+
+    /// The part before the colon; the `https` of an address is not a label.
+    private static func label(_ line: String) -> String? {
+        guard let colon = line.firstIndex(of: ":"), !line[colon...].hasPrefix("://") else { return nil }
+        return line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    /// Relations are addresses of other items. One that points at an item of this merge would point at the kept item
+    /// itself, or at an item that is deleted.
+    private mutating func addRelations(of duplicate: ZoteroServerItem, to kept: ZoteroServerItem, except mergedKeys: [String]) throws {
+        let old = try (changes["relations"] as? [String: [String]]) ?? kept.relations()
+        var new = old
+        for (kind, addresses) in try duplicate.relations() {
+            let missing = addresses.filter { address in
+                !(old[kind] ?? []).contains(address) && !mergedKeys.contains { address.hasSuffix("/items/\($0)") }
+            }
+            if !missing.isEmpty { new[kind, default: []] += missing }
+        }
+        if new != old { changes["relations"] = new }
+    }
+
+    // MARK: - Values
+
+    private static func isEmpty(_ value: Any) -> Bool {
+        switch value {
+        case let text as String: return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case let list as [Any]: return list.isEmpty
+        case let object as [String: Any]: return object.isEmpty
+        case let flag as Bool: return !flag
+        default: return value is NSNull
+        }
+    }
+
+    private static func isSame(_ value: Any, _ other: Any?) -> Bool {
+        other.map { (value as AnyObject).isEqual($0) } ?? false
+    }
+
+    private static func text(of value: Any) -> String {
+        switch value {
+        case let text as String: return text
+        case let flag as Bool: return "\(flag)"
+        case let creators as [[String: Any]]:
+            return creators.map { creator in
+                let name = ["firstName", "lastName", "name"].compactMap { creator[$0] as? String }.filter { !$0.isEmpty }.joined(separator: " ")
+                return "\(name) (\(creator["creatorType"] as? String ?? "creator"))"
+            }.joined(separator: "; ")
+        default:
+            let json = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])
+            return json.flatMap { String(data: $0, encoding: .utf8) } ?? "\(value)"
+        }
+    }
+}

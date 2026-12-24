@@ -301,6 +301,10 @@ It cannot see these. Take care of them yourself:
 - changes on another computer, or in another user account of this one, that are not synced yet
 - a data folder or a profile that is only given with `-datadir` or `-profile` when Zotero is started
 
+The kept item gets the tags, collections, attachments and notes of the duplicates, and every field, the creators, the related items and the lines of Extra that it does not have. Where it has another value, its own stays and the result lists the value of the duplicate, which is deleted after that.
+
+When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, the merge stops before it writes anything and lists the values. To merge without them, name these fields in `drop_fields`.
+
 ### Common issues
 
 - **`database is locked`** — Zotero desktop is actively writing to SQLite (e.g., syncing, importing). Wait for sync to complete, or briefly close Zotero.

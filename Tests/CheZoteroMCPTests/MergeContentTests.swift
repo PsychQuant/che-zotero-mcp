@@ -1,0 +1,232 @@
+import MCP
+import XCTest
+@testable import CheZoteroMCPCore
+
+/// What a merge does with the content of the duplicates (issues #10 and #13): it is on the kept item afterwards, or the
+/// result lists it, or the merge stops before its first write.
+final class MergeContentTests: XCTestCase {
+    private var test: TestServer!
+
+    override func setUp() async throws {
+        test = try await TestServer(local: [])
+    }
+
+    override func tearDown() {
+        test?.remove()
+        super.tearDown()
+    }
+
+    private typealias Content = [String: Any]
+    private static let ada: Content = ["creatorType": "author", "firstName": "Ada", "lastName": "Lovelace"]
+    private static let team: Content = ["creatorType": "editor", "name": "Royal Society"]
+
+    private func item(_ content: Content, type: String = "journalArticle") -> Content {
+        ["itemType": type, "title": "A", "tags": [Content](), "collections": [String]()].merging(content) { $1 }
+    }
+
+    /// Merges the duplicates `DUPL0001`, `DUPL0002` and so on into `KEEP0001`.
+    private func merge(_ duplicates: [Content], into kept: Content, dropping: [Value]? = nil) async throws -> (text: String, isError: Bool) {
+        var items = ["KEEP0001": kept]
+        for (index, duplicate) in duplicates.enumerated() { items["DUPL000\(index + 1)"] = duplicate }
+        FakeZotero.reset(items)
+        return try await mergeAgain(dropping: dropping)
+    }
+
+    private func mergeAgain(dropping: [Value]? = nil) async throws -> (text: String, isError: Bool) {
+        let duplicates = ["DUPL0001", "DUPL0002"].filter { FakeZotero.item($0) != nil }
+        var arguments: [String: Value] = ["action": "merge", "keep_key": "KEEP0001", "delete_keys": .array(duplicates.map { .string($0) })]
+        if let dropping { arguments["drop_fields"] = .array(dropping) }
+        return try await test.call("zotero_find_duplicates", arguments)
+    }
+
+    private func kept(_ field: String) -> NSObject? { FakeZotero.item("KEEP0001")?.data[field] as? NSObject }
+
+    private func assertMerged(_ answer: (text: String, isError: Bool), line: UInt = #line) {
+        XCTAssertFalse(answer.isError, answer.text, line: line)
+        XCTAssertNil(FakeZotero.item("DUPL0001"), line: line)
+        XCTAssertNil(FakeZotero.item("DUPL0002"), line: line)
+    }
+
+    private func assertRefused(_ answer: (text: String, isError: Bool), saying words: [String], line: UInt = #line) {
+        XCTAssertTrue(answer.isError, answer.text, line: line)
+        for word in words + ["Nothing was changed"] { XCTAssertTrue(answer.text.contains(word), "\(word) is not in: \(answer.text)", line: line) }
+        XCTAssertEqual(FakeZotero.writes, [], line: line)
+        XCTAssertNotNil(FakeZotero.item("DUPL0001"), line: line)
+    }
+
+    // MARK: - Content that the kept item does not have
+
+    // spectra-scenario: web-api-item-writes / The kept item lacks something / authors, extra, language and relations
+    func testEveryFieldThatTheKeptItemLacksIsFilled() async throws {
+        let related = ["dc:relation": "http://zotero.org/users/1/items/OTHR0001"]
+        let answer = try await merge([item([
+            "creators": [Self.ada, Self.team], "extra": "Citation Key: lovelace1843", "language": "en", "shortTitle": "Short",
+            "relations": related,
+        ])], into: item(["date": "1843"]))
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("creators"), [Self.ada, Self.team] as NSArray)
+        XCTAssertEqual(kept("extra"), "Citation Key: lovelace1843" as NSString)
+        XCTAssertEqual(kept("language"), "en" as NSString)
+        XCTAssertEqual(kept("shortTitle"), "Short" as NSString)
+        XCTAssertEqual(kept("relations"), ["dc:relation": ["http://zotero.org/users/1/items/OTHR0001"]] as NSDictionary)
+        XCTAssertEqual(kept("date"), "1843" as NSString)
+        XCTAssertTrue(answer.text.contains("creators, extra, language, relations, shortTitle"), answer.text)
+        XCTAssertEqual(FakeZotero.writes.filter { $0 == "PATCH KEEP0001" }.count, 1)
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item lacks something / first duplicate that has a value
+    func testTheFirstDuplicateWithAValueFillsAField() async throws {
+        let answer = try await merge([item([:]), item(["creators": [Self.team], "language": "de"])], into: item([:]))
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("creators"), [Self.team] as NSArray)
+
+        let both = try await merge([item(["language": "en"]), item(["language": "de"])], into: item([:]))
+        assertMerged(both)
+        XCTAssertEqual(kept("language"), "en" as NSString)
+        XCTAssertTrue(both.text.contains("DUPL0002 language: de"), both.text)
+    }
+
+    // MARK: - Content that both items have
+
+    // spectra-scenario: web-api-item-writes / A duplicate has another value / result lists it
+    func testAnotherValueOfADuplicateIsListed() async throws {
+        let answer = try await merge(
+            [item(["creators": [Self.ada, Self.team], "date": "1843", "abstractNote": "long\ntext", "language": "en"])],
+            into: item(["creators": [Self.ada], "date": "1843-09", "abstractNote": "short", "language": "en"]))
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("creators"), [Self.ada] as NSArray)
+        XCTAssertEqual(kept("date"), "1843-09" as NSString)
+        for line in ["DUPL0001 creators: Ada Lovelace (author); Royal Society (editor)", "DUPL0001 date: 1843", "DUPL0001 abstractNote: long\ntext"] {
+            XCTAssertTrue(answer.text.contains(line), "\(line) is not in: \(answer.text)")
+        }
+        XCTAssertFalse(answer.text.contains("language"), answer.text)
+        XCTAssertFalse(answer.text.contains("title: A"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / A duplicate has another value / unclear deletion after a copy
+    func testOtherValuesAreListedWhenItIsNotKnownWhetherTheDuplicatesAreDeleted() async throws {
+        FakeZotero.reset(["KEEP0001": item(["date": "1843-09"]), "DUPL0001": item(["date": "1843"])])
+        FakeZotero.fail("DELETE DUPL0001", with: .noAnswer(done: true))
+        let answer = try await mergeAgain()
+
+        XCTAssertTrue(answer.isError)
+        XCTAssertTrue(answer.text.contains("DUPL0001 date: 1843"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / Both items have extra or relations / lines of extra
+    func testLinesOfExtraAreAdded() async throws {
+        let answer = try await merge(
+            [item(["extra": "Citation Key: ada1843\nPMID: 1\nseen by Ada\ntex.note: a\ntex.note: b\nhttps://example.org/a"]),
+             item(["extra": "pmid: 1\nPMID: 2\nseen by Ada"])],
+            into: item(["extra": "Citation Key: lovelace\nhttps://example.org/b\n\nread twice"]))
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("extra"), """
+            Citation Key: lovelace
+            https://example.org/b
+
+            read twice
+            PMID: 1
+            seen by Ada
+            tex.note: a
+            tex.note: b
+            https://example.org/a
+            """ as NSString)
+        XCTAssertTrue(answer.text.contains("DUPL0001 extra: Citation Key: ada1843"), answer.text)
+        XCTAssertTrue(answer.text.contains("DUPL0002 extra: pmid: 1\nPMID: 2"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / Both items have extra or relations / relations
+    func testRelationsAreAdded() async throws {
+        func uri(_ key: String) -> String { "http://zotero.org/users/1/items/\(key)" }
+        let answer = try await merge(
+            [item(["relations": ["dc:relation": [uri("KEEP0001"), uri("DUPL0002"), uri("OTHR0001"), uri("OTHR0002")], "dc:replaces": uri("OLDR0001")]]),
+             item(["relations": ["dc:relation": uri("DUPL0001")]])],
+            into: item(["relations": ["dc:relation": uri("OTHR0001"), "owl:sameAs": "http://zotero.org/groups/7/items/SAME0001"]]))
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("relations"), [
+            "dc:relation": [uri("OTHR0001"), uri("OTHR0002")], "dc:replaces": [uri("OLDR0001")],
+            "owl:sameAs": ["http://zotero.org/groups/7/items/SAME0001"],
+        ] as NSDictionary)
+    }
+
+    // MARK: - Content that the kept item cannot have
+
+    private static let paper: Content = ["proceedingsTitle": "Proceedings", "ISBN": "9780306406157", "language": "en"]
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / another type of item
+    func testAMergeStopsWhenTheKeptItemCannotHaveAField() async throws {
+        let answer = try await merge([item(Self.paper, type: "conferencePaper")], into: item([:]))
+
+        assertRefused(answer, saying: ["DUPL0001 ISBN: 9780306406157", "DUPL0001 proceedingsTitle: Proceedings", #"["ISBN", "proceedingsTitle"]"#])
+        XCTAssertFalse(answer.text.contains("language"), answer.text)
+        XCTAssertFalse(answer.text.contains("conferenceName"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / caller leaves the fields out
+    func testAMergeLeavesOutTheFieldsThatTheCallerNames() async throws {
+        let answer = try await merge([item(Self.paper, type: "conferencePaper")], into: item([:]), dropping: ["ISBN", "proceedingsTitle"])
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("language"), "en" as NSString)
+        XCTAssertNil(kept("ISBN"))
+        XCTAssertTrue(answer.text.contains("DUPL0001 ISBN: 9780306406157"), answer.text)
+        XCTAssertTrue(answer.text.contains("DUPL0001 proceedingsTitle: Proceedings"), answer.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / only some of the fields are named
+    func testAMergeStopsWhenTheCallerNamesOnlySomeFields() async throws {
+        let answer = try await merge([item(Self.paper, type: "conferencePaper")], into: item([:]), dropping: ["ISBN"])
+        assertRefused(answer, saying: ["DUPL0001 proceedingsTitle: Proceedings", #"["ISBN", "proceedingsTitle"]"#])
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / My Publications
+    func testAMergeDoesNotPublishTheKeptItem() async throws {
+        let published = item(["inPublications": true])
+        assertRefused(try await merge([published], into: item([:])), saying: ["DUPL0001 inPublications: true", "My Publications"])
+
+        assertMerged(try await merge([published], into: item([:]), dropping: ["inPublications"]))
+        XCTAssertNil(kept("inPublications"))
+        assertMerged(try await merge([published], into: published))
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / creator type
+    func testACreatorTypeThatTheServerRefusesStopsTheMerge() async throws {
+        let duplicate = item(["creators": [["creatorType": "seriesEditor", "lastName": "Babbage", "firstName": "Charles"]]], type: "conferencePaper")
+        let answer = try await merge([duplicate], into: item([:]))
+
+        XCTAssertTrue(answer.isError)
+        for words in ["'seriesEditor' is not a valid creator type", "Nothing was deleted", "drop_fields"] {
+            XCTAssertTrue(answer.text.contains(words), answer.text)
+        }
+        XCTAssertEqual(FakeZotero.writes, ["PATCH KEEP0001"])
+
+        let without = try await mergeAgain(dropping: ["creators"])
+        assertMerged(without)
+        XCTAssertTrue(without.text.contains("DUPL0001 creators: Charles Babbage (seriesEditor)"), without.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / name that no duplicate has
+    func testDropFieldsWithAnotherNameIsRefused() async throws {
+        for name in ["isbn", "tags", "collections", "key"] {
+            assertRefused(try await merge([item([:])], into: item([:]), dropping: [.string(name)]), saying: ["drop_fields", name])
+        }
+        assertRefused(try await merge([item([:])], into: item([:]), dropping: [7]), saying: ["drop_fields"])
+        assertRefused(try await merge([item(["language": "en"])], into: item([:]), dropping: ["language", 7]), saying: ["drop_fields"])
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item lacks something / kept item loses it again
+    func testNothingIsDeletedWhenTheKeptItemLosesWhatItGot() async throws {
+        FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["creators": [Self.ada]])])
+        FakeZotero.change("KEEP0001", to: ["creators": [Content]()], after: "PATCH KEEP0001")
+        let answer = try await mergeAgain()
+
+        XCTAssertTrue(answer.isError)
+        XCTAssertNotNil(FakeZotero.item("DUPL0001"))
+        XCTAssertFalse(FakeZotero.writes.contains("DELETE DUPL0001"))
+    }
+}

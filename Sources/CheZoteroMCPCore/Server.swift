@@ -825,7 +825,7 @@ public class CheZoteroMCPServer {
                 ),
                 Tool(
                     name: "zotero_find_duplicates",
-                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives with merged tags/collections/fields and all attachments and notes, delete_keys are removed. Always scan first and confirm with the user. Before the merge, let Zotero sync, then quit Zotero: the merge stops while Zotero is open, and when a duplicate has attachments or notes, or the item to keep has changes, that are not synced.",
+                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives and gets the tags, collections, relations, lines of extra, attachments and notes of the duplicates, and every field and the creators that it lacks; delete_keys are removed. Where both have a value, the kept item's stays and the result lists the other. The merge stops and lists the values when keep_key cannot have a field of a duplicate, for example when the item types differ. Always scan first and confirm with the user. Before the merge, let Zotero sync, then quit Zotero: the merge stops while Zotero is open, and when a duplicate has attachments or notes, or the item to keep has changes, that are not synced.",
                     inputSchema: .object([
                         "type": .string("object"),
                         "properties": .object([
@@ -851,6 +851,11 @@ public class CheZoteroMCPServer {
                                 "type": .string("array"),
                                 "items": .object(["type": .string("string")]),
                                 "description": .string("For merge: item keys to merge into keep_key and then delete")
+                            ]),
+                            "drop_fields": .object([
+                                "type": .string("array"),
+                                "items": .object(["type": .string("string")]),
+                                "description": .string("For merge: names of fields whose values on the duplicates are not taken over and are lost (optional). Use it only for fields that a stopped merge listed, after the user agreed.")
                             ])
                         ]),
                         "required": .array([.string("action")])

@@ -158,6 +158,20 @@ public struct ZoteroServerItem {
         }
         return tags
     }
+
+    /// The addresses of related items by kind. The server gives one address as a text and several as a list.
+    func relations() throws -> [String: [String]] {
+        guard let relations = data["relations"], (relations as? [Any])?.isEmpty != true else { return [:] }
+        guard let relations = relations as? [String: Any] else { throw unreadableRelations }
+        return try relations.mapValues {
+            guard let addresses = $0 as? [String] ?? ($0 as? String).map({ [$0] }) else { throw unreadableRelations }
+            return addresses
+        }
+    }
+
+    private var unreadableRelations: ZoteroWebAPIError {
+        .writeFailed("the relations that the server gives for item \(key) cannot be read, so nothing was written.")
+    }
 }
 
 // MARK: - ZoteroWebAPI
