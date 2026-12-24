@@ -10,7 +10,7 @@ import XCTest
 /// source (https://github.com/zotero/dataserver): deleting an item deletes everything below it, a list of child items
 /// leaves out what is in the trash unless the request asks for it, and it never tells a key without access to notes that
 /// there are any. An answer lists every field of the item's type, empty ones too, and a write of a field or a creator
-/// type that the item's type does not have gets 400.
+/// type that the item's type does not have gets 400. It stores a text without the spaces around it.
 final class FakeZotero: URLProtocol {
     struct Item {
         var version: Int
@@ -187,7 +187,7 @@ final class FakeZotero: URLProtocol {
             if let refusal = refusal(of: change, for: item.data["itemType"] as? String ?? "") {
                 return Answer(status: 400, body: Data(refusal.utf8))
             }
-            apply(change, to: key)
+            apply(change.mapValues { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? $0 }, to: key)
         case "DELETE":
             remove([key])
         default:
@@ -243,6 +243,11 @@ final class FakeZotero: URLProtocol {
         libraryVersion += 1
         items[key, default: Item(version: 0, data: [:])].version = libraryVersion
         items[key]?.data.merge(change) { _, new in new }
+        // An item that gets another type loses the fields that this type does not have.
+        if let type = (change["itemType"] as? String).flatMap({ types[$0] }) {
+            let data = items[key]?.data ?? [:]
+            items[key]?.data = data.filter { type.fields.contains($0.key) || common.contains($0.key) }
+        }
     }
 
     private static func remove(_ keys: [String]) {

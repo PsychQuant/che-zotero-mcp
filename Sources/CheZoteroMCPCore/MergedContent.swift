@@ -14,13 +14,18 @@ struct MergedContent {
         let field: String
         let value: Any
 
-        var text: String { "\(itemKey) \(field): \(MergedContent.text(of: value))" }
+        /// Lines after the first are indented: the content of an item must not look like a line of the report.
+        var text: String {
+            "\(itemKey) \(field): " + MergedContent.text(of: value).components(separatedBy: .newlines).joined(separator: "\n    ")
+        }
     }
 
     /// The new values of the kept item, each one complete. Empty when it has everything already.
     private(set) var changes: [String: Any] = [:]
     private(set) var addedTags: [String] = []
     private(set) var addedCollections: [String] = []
+    /// The kept item gets the value; the relations and the lines of `extra` that are added are in `changes` only.
+    private(set) var filled: [Value] = []
     /// The kept item has a value of its own, which stays.
     private(set) var different: [Value] = []
     /// The kept item cannot have the field.
@@ -64,11 +69,19 @@ struct MergedContent {
                 } else if field != "inPublications", keptValue != nil || duplicate.itemType == kept.itemType {
                     // The server lists every field of the item's type, empty ones too
                     changes[field] = value.value
+                    filled.append(value)
                 } else {
                     withoutPlace.append(value)
                 }
             }
         }
+    }
+
+    /// Whether everything that `planned` puts on the kept item is there, and nothing of a duplicate is lost that it does not
+    /// list. `self` is made from the kept item as it is after the write.
+    func keepsEverything(that planned: MergedContent) -> Bool {
+        let listed = Set(planned.different.map(\.text))
+        return changes.isEmpty && withoutPlace.isEmpty && different.allSatisfy { listed.contains($0.text) }
     }
 
     // MARK: - Fields with several values
@@ -121,8 +134,17 @@ struct MergedContent {
         }
     }
 
+    /// The server stores a text without the spaces around it, so they do not make it another text.
     private static func isSame(_ value: Any, _ other: Any?) -> Bool {
-        other.map { (value as AnyObject).isEqual($0) } ?? false
+        func trimmed(_ value: Any) -> NSObject {
+            switch value {
+            case let text as String: return text.trimmingCharacters(in: .whitespacesAndNewlines) as NSString
+            case let list as [Any]: return list.map(trimmed) as NSArray
+            case let object as [String: Any]: return object.mapValues(trimmed) as NSDictionary
+            default: return value as? NSObject ?? NSNull()
+            }
+        }
+        return other.map { trimmed(value).isEqual(trimmed($0)) } ?? false
     }
 
     private static func text(of value: Any) -> String {

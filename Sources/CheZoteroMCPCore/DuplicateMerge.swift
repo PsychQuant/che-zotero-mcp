@@ -43,7 +43,7 @@ struct DuplicateMerge {
             throw NotStarted(cause: error)
         }
 
-        var progress = Progress(keepKey: keepKey, toMove: children, notTaken: Self.notTaken(content))
+        var progress = Progress(keepKey: keepKey, toMove: children, filled: content.filled.map(\.text), notTaken: Self.notTaken(content))
         do {
             if !content.changes.isEmpty {
                 progress.step = .writingToKept
@@ -57,7 +57,7 @@ struct DuplicateMerge {
                 progress.moved.append(child)
             }
             progress.step = .checking
-            let libraryVersion = try await versionWithNothingLeftToLose(duplicates)
+            let libraryVersion = try await versionWithNothingLeftToLose(duplicates, content)
             progress.step = .deleting
             try await api.deleteItems(itemKeys: duplicateKeys, libraryVersion: libraryVersion, target: target)
         } catch {
@@ -106,7 +106,7 @@ struct DuplicateMerge {
         if fields.contains("inPublications") {
             lines.append("inPublications says that an item is in My Publications, which is public. A merge does not put the kept item there.")
         }
-        lines.append("Keep another one of the items, or write the values into the kept item yourself. When the user agrees to lose them, run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
+        lines.append("Keep another one of the items, or first write the values into a field that the kept item has, such as extra. When the user agrees to lose them, run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
         throw Refusal(lines.joined(separator: "\n"))
     }
 
@@ -129,7 +129,7 @@ struct DuplicateMerge {
 
     /// Makes sure that the kept item has everything a merge keeps, and returns the version of the library for the deletion.
     /// It is the version of the first answer here: a change that these reads do not show makes the deletion fail.
-    private func versionWithNothingLeftToLose(_ duplicates: [ZoteroServerItem]) async throws -> Int {
+    private func versionWithNothingLeftToLose(_ duplicates: [ZoteroServerItem], _ content: MergedContent) async throws -> Int {
         var versions: [Int] = []
         for duplicate in duplicates {
             let below = try await api.getChildren(itemKey: duplicate.key, target: target)
@@ -144,7 +144,7 @@ struct DuplicateMerge {
             }
         }
         let left = try MergedContent(kept: try await keptItem(), duplicates: duplicates, leavingOut: leavingOut)
-        guard left.changes.isEmpty, left.withoutPlace.isEmpty, let version = versions.first else {
+        guard left.keepsEverything(that: content), let version = versions.first else {
             throw ItemChanged(key: keepKey)
         }
         try requireNothingUnsynced()
@@ -231,6 +231,8 @@ struct DuplicateMerge {
     struct Progress {
         let keepKey: String
         let toMove: [ZoteroServerItem]
+        /// The values that the merge writes into empty fields of the kept item.
+        let filled: [String]
         /// The values that are lost with the duplicates, for the caller to read.
         let notTaken: [String]
         var step = Step.writingToKept
@@ -268,7 +270,9 @@ struct DuplicateMerge {
             var lines = ["The merge stopped while \(doing): \(cause.localizedDescription)"]
             if let unknown, !isRefusal { lines.append(unknown) }
             if case .writingToKept = progress.step, case .httpError(400, _)? = cause as? ZoteroWebAPIError {
-                lines.append("When the server does not accept a field for this type of item, drop_fields can leave that field out; its value is lost then.")
+                lines.append("The merge tried to fill fields of \(keepKey) with these values:")
+                lines += progress.filled.map { "- \($0)" }
+                lines.append("When the server does not accept one of them for this type of item, write what you want to keep into \(keepKey) first, or name the field in drop_fields: then this field of every duplicate is left out and lost.")
             }
             var mayBeDeleted = false
             if case .deleting = progress.step { mayBeDeleted = !isRefusal }
