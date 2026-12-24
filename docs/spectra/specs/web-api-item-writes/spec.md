@@ -30,7 +30,7 @@ How the tools change an item that already exists in a Zotero library, so that a 
 ---
 ### Requirement: A changed item is never overwritten
 
-When the item changed on the server after the tool read it, the write SHALL fail, the server's content SHALL stay as it is, and the tool SHALL say that another client changed the item and that this write was not made. It says so in an error, with two exceptions, which go into the list of failures in its result while the tool continues with the other items: a title that `zotero_normalize_titles` changes, and a duplicate that a merge deletes.
+When the item changed on the server after the tool read it, the write SHALL fail, the server's content SHALL stay as it is, and the tool SHALL say that another client changed the item and that this write was not made. It says so in an error, with one exception, which goes into the list of failures in its result while the tool continues with the other items: a title that `zotero_normalize_titles` changes.
 
 #### Scenario: Another client writes in between
 
@@ -68,7 +68,7 @@ When the Web API response for the item has no collection list, the tool SHALL re
 ---
 ### Requirement: Merging duplicates uses the server's content
 
-The merge action of `zotero_find_duplicates` SHALL read the kept item and every duplicate from the Web API before it writes. It SHALL send the merged tags, collections and filled fields in one write to the kept item. The fields that it fills are `abstractNote`, `DOI`, `url`, `volume`, `issue`, `pages`, `publicationTitle`, `date`, `publisher`, `place`, `ISBN` and `ISSN`, each only when it is empty on the server. It does not carry over other content of a duplicate, such as its authors. Tags SHALL keep their `type`; a tag that several of the items have SHALL stay as the kept item has it or, when the kept item does not have it, as the first duplicate has it. The duplicates SHALL be deleted only after that write, each with the version number from the time it was read.
+The merge action of `zotero_find_duplicates` SHALL read the kept item and every duplicate from the Web API before it writes. It SHALL send the merged tags, collections and filled fields in one write to the kept item. The fields that it fills are `abstractNote`, `DOI`, `url`, `volume`, `issue`, `pages`, `publicationTitle`, `date`, `publisher`, `place`, `ISBN` and `ISSN`, each only when it is empty on the server. It does not carry over other fields of a duplicate, such as its authors. Tags SHALL keep their `type`; a tag that several of the items have SHALL stay as the kept item has it or, when the kept item does not have it, as the first duplicate has it. The duplicates SHALL be deleted only after that write, and only when their content is still what the merge read.
 
 #### Scenario: The local database is behind
 
@@ -95,8 +95,8 @@ The merge action of `zotero_find_duplicates` SHALL read the kept item and every 
 ##### Example: duplicate changes
 
 - **GIVEN** another client changes the duplicate after the merge read it
-- **WHEN** the merge deletes the duplicate
-- **THEN** the duplicate still exists and the result lists a delete error for it
+- **WHEN** the merge comes to the deletion
+- **THEN** the tool returns an error with the words "Version conflict" and the key of the duplicate, and the duplicate still exists
 
 ---
 ### Requirement: Title normalization does not overwrite a newer title
@@ -133,7 +133,7 @@ When `keep_key` is also one of `delete_keys`, the merge action of `zotero_find_d
 ---
 ### Requirement: A merge refuses items that it cannot carry over
 
-The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NOT write anything, when the kept item or a duplicate cannot be read from the Web API, is an attachment, a note or an annotation, or comes without a list of tags or a list of collections.
+The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NOT write anything, when the kept item or a duplicate cannot be read from the Web API, is an attachment, a note or an annotation, or comes without a list of tags or a list of collections. It SHALL do the same when the kept item is in the trash, when the server does not give a complete list of the child items of a duplicate, when `delete_keys` has more than 50 different keys, and, in the personal library, when the server does not say that the API key has access to notes.
 
 #### Scenario: An item that a merge cannot carry over
 
@@ -157,6 +157,30 @@ The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NO
 - **GIVEN** a duplicate that exists in the local database only
 - **WHEN** it is merged into a journal article
 - **THEN** the tool returns an error and no write request is sent
+
+##### Example: key without access to notes
+
+- **GIVEN** a duplicate with a note, and an API key that may write but has no access to notes, so that no answer of the server mentions the note
+- **WHEN** the duplicate is merged
+- **THEN** the tool returns an error that names the missing access to notes, and no write request is sent
+
+##### Example: kept item in the trash
+
+- **GIVEN** the kept item is in the trash
+- **WHEN** a duplicate is merged into it
+- **THEN** the tool returns an error that says so and no write request is sent
+
+##### Example: incomplete list of child items
+
+- **GIVEN** the server says that a duplicate has three child items and lists two, or does not give the list
+- **WHEN** the duplicate is merged
+- **THEN** the tool returns an error and no write request is sent
+
+##### Example: more than 50 duplicates
+
+- **GIVEN** 51 duplicates
+- **WHEN** they are merged in one call
+- **THEN** the tool returns an error that names the limit and no write request is sent
 
 ---
 ### Requirement: A key that is not a Zotero key is refused
@@ -223,3 +247,129 @@ The public interface of the library SHALL NOT have the functions `ZoteroWebAPI.a
 - **GIVEN** the item `ITEM0001`
 - **WHEN** `getItem`, `getItemVersion`, `getCollectionVersion`, `patchItem`, `deleteItem`, `deleteCollection` or `setInPublications` gets the key `ITEM0001?`
 - **THEN** it throws an error with the words "not a Zotero key" and no write request is sent
+
+---
+### Requirement: A merge keeps the child items
+
+The merge action of `zotero_find_duplicates` SHALL read every attachment and note below each duplicate from the Web API, those in the trash too, before it writes. It SHALL move each of them below the kept item before it deletes a duplicate. A moved item stays the same item: its key, its file, its annotations, its text and whether it is in the trash do not change. The merge does not compare files or notes, so the kept item can have the same file twice afterwards. The result SHALL name the moved items. The merge SHALL NOT take an answer from a cache.
+
+#### Scenario: A duplicate has child items
+
+- **WHEN** a duplicate that has attachments or notes is merged
+- **THEN** all of them are below the kept item afterwards, and the duplicate is deleted
+
+##### Example: file, annotation and note
+
+- **GIVEN** `KEEP0001` with the file `KEEPFILE`, and `DUPL0001` with the file `FILE0001`, which has the annotation `ANNO0001`, and the note `NOTE0001`
+- **WHEN** `DUPL0001` is merged into `KEEP0001`
+- **THEN** `KEEPFILE`, `FILE0001` and `NOTE0001` are below `KEEP0001`, `ANNO0001` is below `FILE0001`, the note has its text, and `DUPL0001` is deleted
+
+##### Example: child item in the trash
+
+- **GIVEN** a note below the duplicate that is in the trash
+- **WHEN** the duplicate is merged
+- **THEN** the note is below the kept item and still in the trash
+
+##### Example: more child items than one answer lists
+
+- **GIVEN** a duplicate with 152 child items, of which the server gives at most 100 in one answer
+- **WHEN** the duplicate is merged
+- **THEN** all 152 are below the kept item
+
+##### Example: two duplicates, one of them named twice
+
+- **GIVEN** two duplicates that both have child items
+- **WHEN** they are merged with one of the keys twice in `delete_keys`
+- **THEN** all child items are below the kept item, and one request deletes both duplicates
+
+##### Example: reads come from the server
+
+- **GIVEN** a duplicate with child items
+- **WHEN** it is merged
+- **THEN** no read request accepts an answer from a cache
+
+---
+### Requirement: A merge that cannot finish deletes nothing
+
+The merge SHALL write in this order: the kept item, each child item, the deletion of all duplicates in one request. When a step fails, or the server gives no answer, the merge SHALL stop and SHALL NOT start another write. It SHALL return an error that names the step and the cause, what was written to the kept item, the child items that were moved and those that are not confirmed as moved. The error SHALL say that nothing was deleted, except when the deletion itself got no clear answer: then it SHALL say that it is not known whether the duplicates were deleted. A clear answer is a refusal with a status from 400 to 499.
+
+#### Scenario: A step of a merge fails
+
+- **WHEN** a request of a merge fails or gets no answer
+- **THEN** the merge stops there, and every item that existed before still exists unless the request that got no clear answer was the deletion
+
+##### Example: write to the kept item
+
+- **GIVEN** the server answers the write to the kept item with 500 or 403, or the connection ends without an answer
+- **WHEN** a duplicate with child items is merged
+- **THEN** the tool returns an error, no other write request is sent, and the child items are still below the duplicate
+
+##### Example: move of a child item
+
+- **GIVEN** the file `FILE0001` was moved, and the move of the note `NOTE0001` fails or gets no answer
+- **WHEN** the merge goes on
+- **THEN** the tool returns an error that lists `FILE0001` as moved and `NOTE0001` as not confirmed, no deletion is sent, and all items exist
+
+##### Example: child item changes before it is moved
+
+- **GIVEN** another client changes the text of a note after the merge read it
+- **WHEN** the merge moves the note
+- **THEN** the tool returns an error with the words "Version conflict", the note has the newer text, and nothing is deleted
+
+##### Example: the last look at the items
+
+- **GIVEN** all child items were moved
+- **WHEN** one of the reads before the deletion fails or gets no answer
+- **THEN** the tool returns an error and no deletion is sent
+
+##### Example: the same merge again
+
+- **GIVEN** a merge that stopped when the move of a note failed or got no answer
+- **WHEN** the same merge is run again
+- **THEN** all child items are below the kept item and the duplicate is deleted
+
+##### Example: deletion without an answer
+
+- **GIVEN** all child items were moved
+- **WHEN** the deletion gets no answer, or 502
+- **THEN** the tool returns an error that says that it is not known whether the server deleted the duplicates, and all child items are below the kept item
+
+##### Example: deletion that the server refuses
+
+- **GIVEN** all child items were moved
+- **WHEN** the server answers the deletion with 403
+- **THEN** the tool returns an error with `403` that says that nothing was deleted, and all items exist
+
+---
+### Requirement: A change during a merge stops the deletion
+
+After the last move and before the deletion, the merge SHALL read the child items of every duplicate, every duplicate and the kept item again. It SHALL delete only when no duplicate has a child item, every duplicate has the content that the merge read first, and the kept item is not in the trash and has everything that the merge carries over. The deletion SHALL carry the version number that the library had at the first of these reads, so that the server refuses it when anything in the library changed since then.
+
+#### Scenario: The library changes during a merge
+
+- **WHEN** another client adds, changes or deletes something that the merge depends on
+- **THEN** the tool returns an error and nothing is deleted by the merge
+
+##### Example: new child item after the first look
+
+- **GIVEN** another client adds the note `NOTE0002` below the duplicate while the merge moves the other child items
+- **WHEN** the merge comes to the deletion
+- **THEN** the tool returns an error that names `NOTE0002`, and no item is deleted
+
+##### Example: new child item after the last look
+
+- **GIVEN** another client adds a note below the duplicate right after one of the reads before the deletion
+- **WHEN** the merge sends the deletion
+- **THEN** the tool returns an error with the words "Version conflict", and no item is deleted
+
+##### Example: kept item is deleted, trashed or loses what it got
+
+- **GIVEN** another client deletes the kept item, puts it in the trash, or removes a tag that the merge added
+- **WHEN** the merge comes to the deletion
+- **THEN** the tool returns an error, no deletion is sent, and the duplicate still exists
+
+##### Example: one of two duplicates changes
+
+- **GIVEN** two duplicates, and another client changes the title of the second one during the merge
+- **WHEN** the merge comes to the deletion
+- **THEN** the tool returns an error that names the second duplicate, and both still exist
