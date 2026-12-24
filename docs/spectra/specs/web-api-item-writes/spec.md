@@ -405,9 +405,9 @@ Every read that `ZoteroWebAPI` makes with the API key of the server SHALL ask th
 ---
 ### Requirement: A merge waits for changes that Zotero has not synced
 
-The merge SHALL look in the databases that the Zotero app on this computer uses, in the library of the merge, for changes which Zotero has not sent to the server yet: to attachments and notes directly below each duplicate, and to the kept item, where putting it in the trash and deleting it for good count too. It SHALL look before the first write and again right before the deletion. When there is such a change, or a database cannot be read, the merge SHALL stop with an error that names the items or the reason, and SHALL NOT delete anything. The error and the description of the tool SHALL say to let Zotero sync first, then quit Zotero, and then merge. A child item that is synced SHALL NOT stop the merge, wherever the local database has it.
+The merge SHALL look in the databases that the Zotero app on this computer uses, in the library of the merge, for changes which Zotero has not sent to the server yet: to attachments and notes directly below each duplicate, and to the kept item, where putting it in the trash and deleting it for good count too. It SHALL look before the first write and again right before the deletion. When there is such a change, or a database cannot be read, the merge SHALL stop with an error that names the items or the reason, and SHALL NOT delete anything. The description of the tool and this error SHALL say to let Zotero sync first, then quit Zotero, and then merge. A child item that is synced SHALL NOT stop the merge, wherever the local database has it.
 
-The databases are those in the data folders that the settings of the Zotero profiles name, each profile that was ever started. When there is no such profile, or the settings of one do not name the folder, or its database is not there, it is not certain what Zotero has, and the merge SHALL stop. A database that no profile uses SHALL NOT stop it.
+The databases are those in the data folders that the settings of the Zotero profiles name, each profile that was ever started. When there is no such profile, or the list of the profiles, the folder of one or its settings cannot be read, or the settings do not name the folder, or its database is not there, it is not certain what Zotero has. The merge SHALL then stop with an error that says which of these it is and what to do about it. A database that no profile uses SHALL NOT stop it.
 
 #### Scenario: The Zotero app has child items that the server does not know
 
@@ -481,9 +481,9 @@ The databases are those in the data folders that the settings of the Zotero prof
 
 ##### Example: folder that is not certain
 
-- **GIVEN** no list of profiles, no profile that was ever started, a profile whose folder is gone, settings that do not name a full path of a data folder in use, or a data folder without a database
+- **GIVEN** no list of profiles, no profile that was ever started, a profile in the list without a path, a profile whose folder is gone, settings that cannot be read or that do not name a full path of a data folder in use, or a data folder without a database
 - **WHEN** a duplicate is merged
-- **THEN** the tool returns an error that says which of them it is, and no write request is sent
+- **THEN** the tool returns an error that says which of them it is and, when it is about one profile, says how to remove that profile and names its folder if the list has one, and no write request is sent
 
 #### Scenario: The kept item has changes that the server does not know
 
