@@ -17,18 +17,18 @@ struct ZoteroProfiles {
     func databasePaths() throws -> [String] {
         var paths: [String] = []
         for profile in try profileFolders() {
-            // A profile that was never started has a folder without settings, and no data yet.
-            let settings = profile.appendingPathComponent("prefs.js")
-            guard FileManager.default.fileExists(atPath: settings.path) else {
-                guard FileManager.default.fileExists(atPath: profile.path) else {
-                    throw Unknown("the Zotero profile at \(profile.path) was not found")
-                }
-                continue
+            guard let files = try? FileManager.default.contentsOfDirectory(atPath: profile.path) else {
+                throw Unknown("the folder of the Zotero profile \(profile.path) cannot be read. \(Self.howToRemoveAProfile)")
             }
-            let path = try dataFolder(inSettings: settings).appendingPathComponent("zotero.sqlite").standardizedFileURL.path
+            // A profile that was never started has a folder without settings, and no data yet.
+            guard files.contains("prefs.js") else { continue }
+            let path = try dataFolder(of: profile).appendingPathComponent("zotero.sqlite").standardizedFileURL.path
+            guard FileManager.default.fileExists(atPath: path) else {
+                throw Unknown("the Zotero profile \(profile.path) uses \(path), which was not found. \(Self.howToRemoveAProfile)")
+            }
             if !paths.contains(path) { paths.append(path) }
         }
-        guard !paths.isEmpty else { throw Unknown("no Zotero profile with settings was found at \(folder.path)") }
+        guard !paths.isEmpty else { throw Unknown("no Zotero profile with settings was found at \(folder.path). Start Zotero once on this computer") }
         return paths
     }
 
@@ -45,16 +45,18 @@ struct ZoteroProfiles {
             }
         }
         return try profiles.map { profile in
-            guard let path = profile["Path"], !path.isEmpty else { throw Unknown("a profile in profiles.ini has no path") }
+            guard let path = profile["Path"], !path.isEmpty else { throw Unknown("a profile in \(folder.path)/profiles.ini has no path. \(Self.howToRemoveAProfile)") }
             return profile["IsRelative"] == "1" ? folder.appendingPathComponent(path) : URL(fileURLWithPath: path)
         }
     }
 
-    private func dataFolder(inSettings file: URL) throws -> URL {
-        let settings = try lines(of: file)
+    private func dataFolder(of profile: URL) throws -> URL {
+        guard let settings = try? lines(of: profile.appendingPathComponent("prefs.js")) else {
+            throw Unknown("the settings of the Zotero profile \(profile.path) cannot be read. \(Self.howToRemoveAProfile)")
+        }
         guard Self.value(of: "extensions.zotero.useDataDir", in: settings) as? Bool == true,
               let path = Self.value(of: "extensions.zotero.dataDir", in: settings) as? String, path.hasPrefix("/") else {
-            throw Unknown("\(file.path) does not say which data folder Zotero uses; open Zotero once and quit it, and it will")
+            throw Unknown("the settings of the Zotero profile \(profile.path) do not say which data folder it uses. Start Zotero once with this profile and quit it. \(Self.howToRemoveAProfile)")
         }
         return URL(fileURLWithPath: path)
     }
@@ -68,11 +70,14 @@ struct ZoteroProfiles {
     }
 
     private func lines(of file: URL) throws -> [String] {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { throw Unknown("\(file.path) cannot be read") }
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { throw Unknown("\(file.path) cannot be read. Start Zotero once on this computer") }
         return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
-    private struct Unknown: LocalizedError {
+    private static let howToRemoveAProfile = "If this profile is no longer used, remove it in the profile manager of Zotero"
+
+    /// It is not certain which database Zotero uses. The text says what to do about it.
+    struct Unknown: LocalizedError {
         let errorDescription: String?
         init(_ reason: String) { errorDescription = reason }
     }

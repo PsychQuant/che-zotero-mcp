@@ -10,7 +10,7 @@
   - When a step fails, or the server gives no clear answer, the merge stops with an error that lists what was done. When the cause is gone, the same merge can be run again.
   - The kept item may have the same PDF twice after a merge; files are not compared.
   - A merge is refused while Zotero has attachments or notes below a duplicate that it has not synced yet, because the next sync would delete them. Let Zotero sync, then quit it, then merge: Zotero locks its database while it is open.
-  - The check looks in the data folder that Zotero uses, in every profile on this computer, not only in `~/Zotero`, and the merge stops when that folder is not certain (#21).
+  - The check looks in the data folder that Zotero uses, in every profile, not only in `~/Zotero`, and the merge stops when that folder is not certain (#21).
   - A merge is also refused while Zotero has changes to the item to keep that it has not synced yet, such as putting it in the trash (#21).
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
   - Reads from the Zotero Web API no longer take an answer from a local cache.

@@ -146,7 +146,9 @@ struct DuplicateMerge {
             }
             keptChanged = try databases.contains { try $0.hasUnsyncedChanges(itemKey: keepKey, target: target) }
         } catch {
-            throw Refusal("It is not known whether Zotero has changes that it has not synced yet: \(error.localizedDescription). \(Self.howToSync)")
+            // Syncing does not help when it is not certain which database Zotero uses; that error says what does.
+            let advice = error is ZoteroProfiles.Unknown ? "" : " \(Self.howToSync)"
+            throw Refusal("It is not known whether Zotero has changes that it has not synced yet: \(error.localizedDescription).\(advice)")
         }
         guard childItems.isEmpty else {
             throw Refusal("Zotero has not synced these child items of the duplicates yet, so they would be lost: \(childItems.joined(separator: ", ")). \(Self.howToSync)")

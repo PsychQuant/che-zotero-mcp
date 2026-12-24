@@ -294,12 +294,12 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 
 Let Zotero sync, then quit Zotero, then merge. Zotero locks its database while it is open, and the merge stops when it cannot read it.
 
-The server does not know what Zotero has not synced yet, and a merge could lose it. So the merge looks in the database of every Zotero profile on this computer, and stops when a duplicate has unsynced attachments or notes or when the item to keep has unsynced changes. It finds the databases through Zotero's own settings, so a data folder other than `~/Zotero` is fine, and it stops when it cannot tell which folder Zotero uses.
+The server does not know what Zotero has not synced yet, and a merge could lose it. So the merge looks in the database of every Zotero profile of your user account, and stops when a duplicate has unsynced attachments or notes or when the item to keep has unsynced changes. It finds the databases through Zotero's own settings, so it also checks a data folder other than `~/Zotero` (the other tools still read `~/Zotero`), and it stops when it cannot tell which folder a profile uses. Remove a profile that you no longer use in the profile manager of Zotero.
 
-It cannot see two things. Take care of them yourself:
+It cannot see these. Take care of them yourself:
 
-- changes on another computer that are not synced yet
-- a data folder that is only given with `-datadir` when Zotero is started
+- changes on another computer, or in another user account of this one, that are not synced yet
+- a data folder or a profile that is only given with `-datadir` or `-profile` when Zotero is started
 
 ### Common issues
 

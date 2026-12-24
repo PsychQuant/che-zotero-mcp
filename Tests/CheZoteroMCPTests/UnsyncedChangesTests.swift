@@ -33,11 +33,12 @@ final class UnsyncedChangesTests: XCTestCase {
                             ["action": "merge", "keep_key": "KEEP0001", "delete_keys": .array(["DUPL0001"])])
     }
 
-    private func assertRefused(_ answer: (text: String, isError: Bool), saying words: String, line: UInt = #line) {
+    private func assertRefused(_ answer: (text: String, isError: Bool), saying words: String,
+                               advice: String = "let Zotero sync, then quit Zotero, then merge", line: UInt = #line) {
         XCTAssertTrue(answer.isError, answer.text, line: line)
         XCTAssertTrue(answer.text.contains(words), "\(words): \(answer.text)", line: line)
         XCTAssertTrue(answer.text.contains("Nothing was changed"), answer.text, line: line)
-        XCTAssertTrue(answer.text.contains("let Zotero sync, then quit Zotero, then merge"), answer.text, line: line)
+        XCTAssertTrue(answer.text.contains(advice), "\(advice): \(answer.text)", line: line)
         XCTAssertEqual(FakeZotero.writes, [], line: line)
         XCTAssertNotNil(FakeZotero.item("DUPL0001"), line: line)
     }
@@ -78,28 +79,39 @@ final class UnsyncedChangesTests: XCTestCase {
     // spectra-scenario: web-api-item-writes / Zotero keeps its data in another folder / folder that is not certain
     func testMergeIsRefusedWhenItIsNotCertainWhichDatabaseZoteroUses() async throws {
         let good = TestServer.settings(dataFolder: test.folder.path)
-        let cases: [(name: String, settings: [String?], words: String)] = [
-            ("no profile", [], "no Zotero profile"),
-            ("never started", [nil], "no Zotero profile"),
-            ("folder not named", [good, "user_pref(\"extensions.zotero.useDataDir\", true);\n"], "does not say"),
-            ("folder not in use", [good.replacingOccurrences(of: "true", with: "false")], "does not say"),
-            ("not a full path", [TestServer.settings(dataFolder: "Zotero")], "does not say"),
-            ("value that cannot be read", [good.replacingOccurrences(of: "/", with: "\\x2f")], "does not say"),
-            ("no database", [good, TestServer.settings(dataFolder: "\(test.folder.path)/gone")], "gone/zotero.sqlite"),
+        let start = "Start Zotero once", remove = "remove it in the profile manager"
+        let cases: [(name: String, settings: [String?], words: String, advice: String)] = [
+            ("no profile", [], "no Zotero profile", start),
+            ("never started", [nil], "no Zotero profile", start),
+            ("folder not named", [good, "user_pref(\"extensions.zotero.useDataDir\", true);\n"], "1.test do not say", remove),
+            ("folder not in use", [good.replacingOccurrences(of: "true", with: "false")], "0.test do not say", remove),
+            ("not a full path", [TestServer.settings(dataFolder: "Zotero")], "0.test do not say", remove),
+            ("value that cannot be read", [good.replacingOccurrences(of: "/", with: "\\x2f")], "0.test do not say", remove),
+            ("no database", [good, TestServer.settings(dataFolder: "\(test.folder.path)/gone")], "gone/zotero.sqlite, which was not found", remove),
         ]
-        for (name, settings, words) in cases {
+        for (name, settings, words, advice) in cases {
             try test.setProfiles(settings)
             let answer = try await merge()
             XCTAssertTrue(answer.isError, name)
-            assertRefused(answer, saying: words)
+            assertRefused(answer, saying: words, advice: advice)
+            XCTAssertFalse(answer.text.contains("let Zotero sync"), name)
         }
 
-        let app = test.folder.appendingPathComponent("Zotero settings")
+        let app = test.folder.appendingPathComponent("Zotero settings"), files = FileManager.default
+        let settings = app.appendingPathComponent("Profiles/1.test/prefs.js")
         try test.setProfiles([good, good])
-        try FileManager.default.removeItem(at: app.appendingPathComponent("Profiles/1.test"))
-        assertRefused(try await merge(), saying: "1.test was not found")
-        try FileManager.default.removeItem(at: app)
-        assertRefused(try await merge(), saying: "profiles.ini cannot be read")
+        try Data([0x66, 0xff]).write(to: settings)
+        assertRefused(try await merge(), saying: "1.test cannot be read", advice: remove)
+        try files.removeItem(at: settings)
+        try files.createSymbolicLink(at: settings, withDestinationURL: app.appendingPathComponent("gone"))
+        assertRefused(try await merge(), saying: "1.test cannot be read", advice: remove)
+        try files.removeItem(at: settings.deletingLastPathComponent())
+        assertRefused(try await merge(), saying: "1.test cannot be read", advice: remove)
+        let list = app.appendingPathComponent("profiles.ini")
+        try (String(contentsOf: list, encoding: .utf8) + "[Profile2]\nName=x\n").write(to: list, atomically: true, encoding: .utf8)
+        assertRefused(try await merge(), saying: "has no path", advice: remove)
+        try files.removeItem(at: app)
+        assertRefused(try await merge(), saying: "profiles.ini cannot be read", advice: start)
     }
 
     func testAProfileOutsideTheFolderOfTheAppIsChecked() async throws {
@@ -184,6 +196,17 @@ final class UnsyncedChangesTests: XCTestCase {
         XCTAssertThrowsError(try reader.hasUnsyncedChanges(itemKey: "KEEP0001", target: .user)) {
             XCTAssertTrue($0.localizedDescription.contains("locked"), $0.localizedDescription)
         }
+    }
+
+    /// Later versions of Zotero use a write-ahead log, where `BEGIN EXCLUSIVE` does not stop a reader but this mode does.
+    func testMergeIsRefusedWhileZoteroHoldsItsWriteAheadLog() async throws {
+        var zotero: OpaquePointer?
+        defer { sqlite3_close(zotero) }
+        XCTAssertEqual(sqlite3_open(test.folder.appendingPathComponent("zotero.sqlite").path, &zotero), SQLITE_OK)
+        let start = "PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; UPDATE items SET key = key"
+        XCTAssertEqual(sqlite3_exec(zotero, start, nil, nil, nil), SQLITE_OK)
+
+        assertRefused(try await merge(), saying: "database is locked")
     }
 
     // MARK: - What the tool tells the caller
