@@ -30,7 +30,7 @@ How the tools change an item that already exists in a Zotero library, so that a 
 ---
 ### Requirement: A changed item is never overwritten
 
-When the item changed on the server after the tool read it, the write SHALL fail, the tool SHALL return an error that says that the item was changed by another client and that this write was not made, and the server's content SHALL stay as it is.
+When the item changed on the server after the tool read it, the write SHALL fail, the server's content SHALL stay as it is, and the tool SHALL say that another client changed the item and that this write was not made. It says so in an error, with two exceptions, which go into the list of failures in its result while the tool continues with the other items: a title that `zotero_normalize_titles` changes, and a duplicate that a merge deletes.
 
 #### Scenario: Another client writes in between
 
@@ -42,6 +42,12 @@ When the item changed on the server after the tool read it, the write SHALL fail
 - **GIVEN** another client adds the item to `BBBB2222` after the tool read the item
 - **WHEN** the tool sends its write
 - **THEN** the tool returns an error with the words "Version conflict", and the server has the item in `AAAA1111` and `BBBB2222`
+
+##### Example: conflict while normalizing a title
+
+- **GIVEN** another client changes the title to `Sleep and memory` after the tool read the item
+- **WHEN** `zotero_normalize_titles` sends its write with `dry_run=false`
+- **THEN** the title on the server is `Sleep and memory`, and the result names the item as failed with the words "Version conflict"
 
 ---
 ### Requirement: Content without a readable list is not written
@@ -62,7 +68,7 @@ When the Web API response for the item has no collection list, the tool SHALL re
 ---
 ### Requirement: Merging duplicates uses the server's content
 
-The merge action of `zotero_find_duplicates` SHALL read the kept item and every duplicate from the Web API before it writes. It SHALL send the merged tags, collections and filled fields in one write to the kept item. The fields that it fills are `abstractNote`, `DOI`, `url`, `volume`, `issue`, `pages`, `publicationTitle`, `date`, `publisher`, `place`, `ISBN` and `ISSN`, each only when it is empty on the server. It does not carry over other content of a duplicate, such as its authors. Tags SHALL keep their `type`. The duplicates SHALL be deleted only after that write, each with the version number from the time it was read.
+The merge action of `zotero_find_duplicates` SHALL read the kept item and every duplicate from the Web API before it writes. It SHALL send the merged tags, collections and filled fields in one write to the kept item. The fields that it fills are `abstractNote`, `DOI`, `url`, `volume`, `issue`, `pages`, `publicationTitle`, `date`, `publisher`, `place`, `ISBN` and `ISSN`, each only when it is empty on the server. It does not carry over other content of a duplicate, such as its authors. Tags SHALL keep their `type`; a tag that several of the items have SHALL stay as the kept item has it or, when the kept item does not have it, as the first duplicate has it. The duplicates SHALL be deleted only after that write, each with the version number from the time it was read.
 
 #### Scenario: The local database is behind
 
@@ -71,9 +77,9 @@ The merge action of `zotero_find_duplicates` SHALL read the kept item and every 
 
 ##### Example: unsynced content of both items is kept
 
-- **GIVEN** the server has tag `kept-new` (automatic, type 1), collection `BBBB2222` and volume `7` on the kept item, and tag `dup-new` and collection `DDDD4444` on the duplicate, and the local database has none of these and gives the duplicate volume `9`
+- **GIVEN** the server has tag `kept-new` (automatic, type 1), collection `BBBB2222` and volume `7` on the kept item, and tag `dup-new` and collection `DDDD4444` on the duplicate, and the local database has none of these and gives the duplicate volume `9`; both items also have the tag `shared`, which a person added to the kept item and which is automatic on the duplicate
 - **WHEN** the duplicate is merged into the kept item
-- **THEN** the kept item has both tags, `kept-new` still has type 1, it has both collections and volume `7`, and the duplicate is deleted
+- **THEN** the kept item has all three tags, `shared` is still a tag that a person added, `kept-new` still has type 1, it has both collections and volume `7`, and the duplicate is deleted
 
 #### Scenario: An item changes during the merge
 
@@ -199,7 +205,7 @@ When the server answers the change or the deletion of an item or a collection wi
 ---
 ### Requirement: The library offers no write of a caller's list
 
-The Web API client of the library SHALL NOT have the functions `addItemToCollection` and `updateTags`, which replaced an item's collections or tags with a list from the caller. `DuplicateDetector.computeMerge` SHALL take items that were read from the server, not items of the local database.
+The public interface of the library SHALL NOT have the functions `ZoteroWebAPI.addItemToCollection`, `ZoteroWebAPI.updateTags` and `DuplicateDetector.computeMerge`, which took an item's collections or tags from the caller. `ZoteroWebAPI.getItem` SHALL give an item's content together with its version number, for a write with `patchItem`. A function of `ZoteroWebAPI` that takes the key of an existing item or collection for the address of its request SHALL throw an error for something that is not a Zotero key, before it sends a request.
 
 #### Scenario: A program that uses the library
 
@@ -208,6 +214,12 @@ The Web API client of the library SHALL NOT have the functions `addItemToCollect
 
 ##### Example: no function for a caller's list
 
-- **GIVEN** the source of the Web API client
-- **WHEN** it is searched for the functions `addItemToCollection` and `updateTags`
-- **THEN** it has neither, and `computeMerge` accepts `ZoteroServerItem` values
+- **GIVEN** the source of the library
+- **WHEN** it is searched for public functions with the names `addItemToCollection`, `updateTags` and `computeMerge`
+- **THEN** there is none
+
+##### Example: functions that take a key
+
+- **GIVEN** the item `ITEM0001`
+- **WHEN** `getItem`, `getItemVersion`, `getCollectionVersion`, `patchItem`, `deleteItem`, `deleteCollection` or `setInPublications` gets the key `ITEM0001?`
+- **THEN** it throws an error with the words "not a Zotero key" and no write request is sent
