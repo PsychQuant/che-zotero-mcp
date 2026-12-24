@@ -4,7 +4,7 @@ import SQLite3
 import XCTest
 @testable import CheZoteroMCPCore
 
-/// The Zotero Web API for items, inside the test process: no request leaves it.
+/// The Zotero Web API for items and collections, inside the test process: no request leaves it.
 /// It follows https://www.zotero.org/support/dev/web_api/v3/write_requests: a list in a PATCH replaces the whole list,
 /// and a write that does not carry the item's current version number gets 412.
 final class FakeZotero: URLProtocol {
@@ -57,8 +57,8 @@ final class FakeZotero: URLProtocol {
     }
 
     private static func answer(_ request: URLRequest) -> (Int, Data) {
-        let prefix = "/users/\(userID)/items/"
-        guard let url = request.url, url.host == host, url.path.hasPrefix(prefix) else { return (501, Data()) }
+        guard let url = request.url, url.host == host,
+              let prefix = ["items", "collections"].map({ "/users/\(userID)/\($0)/" }).first(where: url.path.hasPrefix) else { return (501, Data()) }
         let key = String(url.path.dropFirst(prefix.count))
         let method = request.httpMethod ?? "GET"
         if method != "GET" { writeLog.append("\(method) \(key)") }

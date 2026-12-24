@@ -169,6 +169,76 @@ final class ItemWriteTests: XCTestCase {
         try await assertMergeRefuses(nil)
     }
 
+    // MARK: - Every tool that changes an item or a collection
+
+    // spectra-scenario: web-api-item-writes / The server refuses a request / collection changes before it is deleted
+    func testDeletingACollectionThatChangedReportsAConflict() async throws {
+        test = try await TestServer(local: [])
+        FakeZotero.reset(["COLL0001": ["name": "Reading"]])
+        FakeZotero.change("COLL0001", afterReadTo: ["name": "Read"])
+
+        let answer = try await test.call("zotero_delete_collection", ["collection_key": "COLL0001"])
+
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("Version conflict"), answer.text)
+        XCTAssertNotNil(FakeZotero.item("COLL0001"))
+    }
+
+    // spectra-scenario: web-api-item-writes / The server refuses a request / item that the server does not have
+    func testAnItemThatCannotBeReadIsNamedAndNotWritten() async throws {
+        test = try await TestServer(local: [])
+        FakeZotero.reset([:])
+
+        for tool in ["zotero_delete_item", "zotero_set_in_my_publications", "zotero_add_to_collection"] {
+            let answer = try await test.call(tool, ["item_key": "ITEM0001", "collection_key": "CCCC3333"])
+
+            XCTAssertTrue(answer.isError, tool)
+            XCTAssertTrue(answer.text.contains("404") && answer.text.contains("ITEM0001"), "\(tool): \(answer.text)")
+        }
+        XCTAssertEqual(FakeZotero.writes, [])
+    }
+
+    // spectra-scenario: web-api-item-writes / A key with other characters / kept item under another spelling
+    func testMergeRefusesTheKeptItemUnderAnotherSpelling() async throws {
+        for spelling in ["KEEP0001?", "KEEP0001#", "./KEEP0001", "KEEP0001/", "KEEP0001\n", "%4BEEP0001", "keep0001", ""] {
+            try await prepareMerge()
+
+            let answer = try await merge(deleting: ["DUPL0001", .string(spelling)])
+
+            XCTAssertTrue(answer.isError, "\(spelling): \(answer.text)")
+            XCTAssertEqual(FakeZotero.writes, [], spelling)
+            test.remove()
+        }
+    }
+
+    // spectra-scenario: web-api-item-writes / A key with other characters / every tool that takes a key
+    func testNoToolSendsARequestForSomethingThatIsNotAKey() async throws {
+        test = try await TestServer(local: [])
+        FakeZotero.reset(["ITEM0001": ["title": "A", "collections": []]])
+
+        for tool in ["zotero_delete_item", "zotero_set_in_my_publications", "zotero_add_to_collection", "zotero_delete_collection"] {
+            let answer = try await test.call(tool, ["item_key": "ITEM0001?", "collection_key": tool == "zotero_delete_collection" ? "ITEM0001?" : "CCCC3333"])
+
+            XCTAssertTrue(answer.isError, tool)
+            XCTAssertTrue(answer.text.contains("not a Zotero key"), "\(tool): \(answer.text)")
+        }
+        XCTAssertEqual(FakeZotero.writes, [])
+    }
+
+    // spectra-scenario: web-api-item-writes / A program that uses the library / no function for a caller's list
+    func testTheLibraryHasNoFunctionThatWritesACallersList() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/CheZoteroMCPCore/ZoteroWebAPI.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        for name in ["addItemToCollection", "updateTags"] {
+            XCTAssertFalse(text.contains("func \(name)("), name)
+        }
+
+        // Does not compile when the merge takes items of the local database
+        let merge: (ZoteroServerItem, [ZoteroServerItem]) throws -> Any = { try DuplicateDetector.computeMerge(primary: $0, secondaries: $1) }
+        XCTAssertNoThrow(try merge(ZoteroServerItem(key: "KEEP0001", version: 1, data: ["tags": [[String: Any]](), "collections": [String]()]), []))
+    }
+
     // MARK: - zotero_normalize_titles
 
     private func normalize(serverTitle: String) async throws -> (text: String, isError: Bool) {

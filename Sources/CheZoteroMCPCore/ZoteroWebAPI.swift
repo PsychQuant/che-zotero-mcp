@@ -318,7 +318,7 @@ public class ZoteroWebAPI {
 
     /// Delete a collection.
     public func deleteCollection(collectionKey: String, version: Int, target: LibraryTarget = .user) async throws {
-        try await delete(path: "\(libraryPath(for: target))/collections/\(collectionKey)", version: version)
+        try await delete(path: "\(libraryPath(for: target))/collections/\(checked(collectionKey))", version: version)
     }
 
     // MARK: - Items
@@ -395,17 +395,17 @@ public class ZoteroWebAPI {
     /// Update fields on an item (PATCH). A field that is a list, such as tags or collections, replaces the whole list:
     /// build it from `getItem`, and pass the version of that same answer. A value from the local database may be out of date.
     public func patchItem(itemKey: String, fields: [String: Any], version: Int, target: LibraryTarget = .user) async throws {
-        try await patch(path: "\(libraryPath(for: target))/items/\(itemKey)", body: fields, version: version)
+        try await patch(path: "\(libraryPath(for: target))/items/\(checked(itemKey))", body: fields, version: version)
     }
 
     /// Delete an item.
     public func deleteItem(itemKey: String, version: Int, target: LibraryTarget = .user) async throws {
-        try await delete(path: "\(libraryPath(for: target))/items/\(itemKey)", version: version)
+        try await delete(path: "\(libraryPath(for: target))/items/\(checked(itemKey))", version: version)
     }
 
     /// Get a collection's current version from the API (needed for updates).
     public func getCollectionVersion(collectionKey: String, target: LibraryTarget = .user) async throws -> Int {
-        let url = URL(string: "\(baseURL)\(libraryPath(for: target))/collections/\(collectionKey)")!
+        let url = try URL(string: "\(baseURL)\(libraryPath(for: target))/collections/\(checked(collectionKey))")!
         var request = makeRequest(method: "GET", url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -426,7 +426,7 @@ public class ZoteroWebAPI {
 
     /// An item's content on the server, together with the version number that a write based on it has to carry.
     public func getItem(itemKey: String, target: LibraryTarget = .user) async throws -> ZoteroServerItem {
-        let url = URL(string: "\(baseURL)\(libraryPath(for: target))/items/\(itemKey)")!
+        let url = try URL(string: "\(baseURL)\(libraryPath(for: target))/items/\(checked(itemKey))")!
         var request = makeRequest(method: "GET", url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -457,7 +457,7 @@ public class ZoteroWebAPI {
     /// Add or remove an item from "My Publications" by setting inPublications flag.
     public func setInPublications(itemKey: String, inPublications: Bool, version: Int) async throws {
         let body: [String: Any] = ["inPublications": inPublications]
-        try await patch(path: "/users/\(userId)/items/\(itemKey)", body: body, version: version)
+        try await patch(path: "/users/\(userId)/items/\(checked(itemKey))", body: body, version: version)
     }
 
     // MARK: - My Publications (Web API fallback)
@@ -741,6 +741,14 @@ public class ZoteroWebAPI {
         }
 
         return json
+    }
+
+    /// The key, when it is one. Anything else, such as `ABCD1234?`, could address another item than the text names.
+    private func checked(_ key: String) throws -> String {
+        guard key.utf8.count == 8, key.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }) else {
+            throw ZoteroWebAPIError.writeFailed("\"\(key)\" is not a Zotero key (eight capital letters or digits), so nothing was written.")
+        }
+        return key
     }
 
     private func patch(path: String, body: [String: Any], version: Int) async throws {
