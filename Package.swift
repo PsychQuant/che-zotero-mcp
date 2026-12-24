@@ -14,7 +14,8 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", .upToNextMinor(from: "0.12.0")),
-        .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", branch: "main"),
+        // Pinned: 2.30.6 is the release that requires mlx-swift 0.30.6. Change the two together.
+        .package(url: "https://github.com/ml-explore/mlx-swift-lm.git", exact: "2.30.6"),
         .package(url: "https://github.com/ml-explore/mlx-swift.git", .upToNextMinor(from: "0.30.6")),
         .package(url: "https://github.com/kiki830621/biblatex-apa-swift.git", from: "1.0.0"),
     ],
