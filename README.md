@@ -286,9 +286,20 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 | `academic_compare_papers` | OpenAlex API + Local SQLite | Graph metrics + embeddings |
 | `zotero_to_apa` | Local SQLite | Converts items to APA 7 formatted text |
 | `zotero_normalize_titles` | Local SQLite + Zotero Web API | Reads local, writes via API |
-| `zotero_find_duplicates` | Local SQLite + Zotero Web API | Scan reads local; merge reads and writes via API, and stops if the local database has unsynced attachments or notes below a duplicate or cannot be read |
+| `zotero_find_duplicates` | Local SQLite + Zotero Web API | Scan reads local; merge reads and writes via API, after a check of the local database (see below) |
 | `zotero_set_config` | Local file | `~/.che-zotero-mcp/config.json` |
 | `zotero_get_config` | Local file | `~/.che-zotero-mcp/config.json` |
+
+### Before you merge duplicates
+
+Let Zotero sync, then quit Zotero, then merge. Zotero locks its database while it is open, and the merge stops when it cannot read it.
+
+The server does not know what Zotero has not synced yet, and a merge could lose it. So the merge looks in the database of every Zotero profile on this computer, and stops when a duplicate has unsynced attachments or notes or when the item to keep has unsynced changes. It finds the databases through Zotero's own settings, so a data folder other than `~/Zotero` is fine, and it stops when it cannot tell which folder Zotero uses.
+
+It cannot see two things. Take care of them yourself:
+
+- changes on another computer that are not synced yet
+- a data folder that is only given with `-datadir` when Zotero is started
 
 ### Common issues
 

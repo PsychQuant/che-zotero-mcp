@@ -341,18 +341,37 @@ public class ZoteroReader {
     /// The attachments and notes directly below an item that have changes which Zotero has not sent to the server yet: new
     /// ones, and ones that were changed or moved there. Zotero deletes them too when it learns that the item was deleted.
     func unsyncedChildKeys(itemKey: String, target: LibraryTarget) throws -> [String] {
-        let sql = """
+        try keys(itemKey: itemKey, target: target, sql: """
             SELECT child.key
             FROM items child
             LEFT JOIN itemAttachments a ON a.itemID = child.itemID
             LEFT JOIN itemNotes n ON n.itemID = child.itemID
             JOIN items parent ON parent.itemID = COALESCE(a.parentItemID, n.parentItemID)
-            JOIN libraries l ON l.libraryID = parent.libraryID
-            LEFT JOIN groups g ON g.libraryID = l.libraryID
-            WHERE parent.key = ?1 AND child.synced = 0
-              AND CASE WHEN ?2 IS NULL THEN l.type = 'user' ELSE g.groupID = ?2 END
+            WHERE parent.key = ?1 AND child.synced = 0 AND parent.libraryID IN \(Self.libraryOfTarget)
             ORDER BY child.key
-            """
+            """)
+    }
+
+    /// Whether an item has changes that Zotero has not sent to the server yet. Putting it in the trash is one, and so is
+    /// deleting it for good, which leaves only an entry in `syncDeleteLog`.
+    func hasUnsyncedChanges(itemKey: String, target: LibraryTarget) throws -> Bool {
+        try !keys(itemKey: itemKey, target: target, sql: """
+            SELECT key FROM items WHERE key = ?1 AND synced = 0 AND libraryID IN \(Self.libraryOfTarget)
+            UNION ALL
+            SELECT key FROM syncDeleteLog
+            WHERE key = ?1 AND libraryID IN \(Self.libraryOfTarget)
+              AND syncObjectTypeID = (SELECT syncObjectTypeID FROM syncObjectTypes WHERE name = 'item')
+            """).isEmpty
+    }
+
+    /// The library that `?2` stands for: a group, or the personal library when it is NULL.
+    private static let libraryOfTarget = """
+        (SELECT l.libraryID FROM libraries l LEFT JOIN groups g ON g.libraryID = l.libraryID
+         WHERE CASE WHEN ?2 IS NULL THEN l.type = 'user' ELSE g.groupID = ?2 END)
+        """
+
+    /// The keys that a query gives for an item (`?1`) of a library (`?2`).
+    private func keys(itemKey: String, target: LibraryTarget, sql: String) throws -> [String] {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
             throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))

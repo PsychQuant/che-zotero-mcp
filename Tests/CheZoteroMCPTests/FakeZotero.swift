@@ -256,11 +256,49 @@ struct TestServer {
         try Self.makeDatabase(at: database, items: local)
         server = await CheZoteroMCPServer(
             reader: try ZoteroReader(dbPath: database),
+            zoteroProfiles: ZoteroProfiles(folder: folder.appendingPathComponent("Zotero settings")),
             embeddings: EmbeddingManager(storagePath: folder.appendingPathComponent("embeddings.sqlite").path),
             config: try ConfigManager(configDir: folder.path),
             graphEngine: GraphEngine(),
             webAPI: FakeZotero.makeAPI()
         )
+        try setProfiles([Self.settings(dataFolder: folder.path)])
+    }
+
+    /// Writes the profiles of the Zotero app, each one with the text of its `prefs.js`, or nil when it was never started.
+    func setProfiles(_ settings: [String?]) throws {
+        let app = folder.appendingPathComponent("Zotero settings")
+        try? FileManager.default.removeItem(at: app)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        var list = "[General]\nStartWithLastProfile=1\n"
+        for (index, text) in settings.enumerated() {
+            let path = "Profiles/\(index).test"
+            try FileManager.default.createDirectory(at: app.appendingPathComponent(path), withIntermediateDirectories: true)
+            try text?.write(to: app.appendingPathComponent("\(path)/prefs.js"), atomically: true, encoding: .utf8)
+            list += "\n[Profile\(index)]\nName=\(index)\nIsRelative=1\nPath=\(path)\n"
+        }
+        try list.write(to: app.appendingPathComponent("profiles.ini"), atomically: true, encoding: .utf8)
+    }
+
+    /// The settings that Zotero writes for a data folder.
+    static func settings(dataFolder: String) -> String {
+        let path = dataFolder.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        return """
+            // Mozilla User Preferences
+
+            user_pref("extensions.zotero.dataDir", "\(path)");
+            user_pref("extensions.zotero.sync.server.username", "test");
+            user_pref("extensions.zotero.useDataDir", true);
+
+            """
+    }
+
+    /// Makes another data folder with a database, and returns its path.
+    func addDataFolder(_ name: String, local: [LocalItem]) throws -> String {
+        let path = folder.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        try Self.makeDatabase(at: path.appendingPathComponent("zotero.sqlite").path, items: local)
+        return path.path
     }
 
     /// A change that a person makes in the Zotero app.
@@ -311,6 +349,9 @@ struct TestServer {
             CREATE TABLE itemTags (itemID INT, tagID INT);
             CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, collectionName TEXT, key TEXT UNIQUE);
             CREATE TABLE collectionItems (collectionID INT, itemID INT);
+            CREATE TABLE syncObjectTypes (syncObjectTypeID INTEGER PRIMARY KEY, name TEXT);
+            INSERT INTO syncObjectTypes VALUES (1, 'collection'), (3, 'item');
+            CREATE TABLE syncDeleteLog (syncObjectTypeID INT, libraryID INT, key TEXT, dateDeleted TEXT);
             """)
         var childID = 1000
         for (index, item) in items.enumerated() {

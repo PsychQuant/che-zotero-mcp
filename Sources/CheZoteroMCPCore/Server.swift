@@ -7,6 +7,7 @@ public class CheZoteroMCPServer {
     let transport: StdioTransport
     let tools: [Tool]
     let reader: ZoteroReader
+    let zoteroProfiles: ZoteroProfiles
     let embeddings: EmbeddingManager
     let academic: AcademicSearchClient
     let orcid: OrcidClient
@@ -27,12 +28,13 @@ public class CheZoteroMCPServer {
         // Try to initialize Web API (requires ZOTERO_API_KEY env var)
         let webAPI = try? await ZoteroWebAPI.createFromEnvironment()
 
-        await self.init(reader: reader, embeddings: EmbeddingManager(), config: config, graphEngine: graphEngine, webAPI: webAPI)
+        await self.init(reader: reader, zoteroProfiles: .standard, embeddings: EmbeddingManager(), config: config, graphEngine: graphEngine, webAPI: webAPI)
     }
 
     /// Tests pass parts that use a temporary folder and a fake Web API.
-    init(reader: ZoteroReader, embeddings: EmbeddingManager, config: ConfigManager, graphEngine: GraphEngine, webAPI: ZoteroWebAPI?) async {
+    init(reader: ZoteroReader, zoteroProfiles: ZoteroProfiles, embeddings: EmbeddingManager, config: ConfigManager, graphEngine: GraphEngine, webAPI: ZoteroWebAPI?) async {
         self.reader = reader
+        self.zoteroProfiles = zoteroProfiles
         self.embeddings = embeddings
         self.config = config
         self.graphEngine = graphEngine
@@ -823,7 +825,7 @@ public class CheZoteroMCPServer {
                 ),
                 Tool(
                     name: "zotero_find_duplicates",
-                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives with merged tags/collections/fields and all attachments and notes, delete_keys are removed. Always scan first, confirm with user, sync Zotero, then merge.",
+                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives with merged tags/collections/fields and all attachments and notes, delete_keys are removed. Always scan first and confirm with the user. Before the merge, let Zotero sync, then quit Zotero: the merge stops while Zotero is open or has changes that are not synced.",
                     inputSchema: .object([
                         "type": .string("object"),
                         "properties": .object([

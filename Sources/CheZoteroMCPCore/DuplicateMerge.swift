@@ -13,21 +13,21 @@ struct DuplicateMerge {
     let target: LibraryTarget
     let keepKey: String
     let duplicateKeys: [String]
-    /// The child items of an item that the Zotero app on this computer has not sent to the server yet.
-    let unsyncedChildKeys: (_ itemKey: String) throws -> [String]
+    /// Opens every database that the Zotero app on this computer uses.
+    let localDatabases: () throws -> [ZoteroReader]
 
     /// The Web API takes at most this many keys in one request.
     static let maximumDuplicates = 50
 
     /// - Parameter deleteKeys: A key that is listed twice counts once.
     init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String],
-         unsyncedChildKeys: @escaping (_ itemKey: String) throws -> [String]) {
+         localDatabases: @escaping () throws -> [ZoteroReader]) {
         self.api = api
         self.target = target
         self.keepKey = keepKey
         var seen = Set<String>()
         duplicateKeys = deleteKeys.filter { seen.insert($0).inserted }
-        self.unsyncedChildKeys = unsyncedChildKeys
+        self.localDatabases = localDatabases
     }
 
     /// Returns the report of a merge that was completed. Throws `NotStarted` when it stopped before the first write, and
@@ -87,7 +87,7 @@ struct DuplicateMerge {
         guard try await api.canReadNotes(target: target) else {
             throw Refusal("The API key has no access to notes, so notes of a duplicate would be deleted unseen. Allow it at https://www.zotero.org/settings/keys.")
         }
-        try requireSyncedChildren()
+        try requireNothingUnsynced()
         var children: [ZoteroServerItem] = []
         for key in duplicateKeys { children += try await api.getChildren(itemKey: key, target: target).items }
         return (kept, duplicates, children, try DuplicateDetector.computeMerge(primary: kept, secondaries: duplicates))
@@ -130,25 +130,34 @@ struct DuplicateMerge {
         guard left.addedTags.isEmpty, left.addedCollections.isEmpty, left.fieldsToFill.isEmpty, let version = versions.first else {
             throw ItemChanged(key: keepKey)
         }
-        try requireSyncedChildren()
+        try requireNothingUnsynced()
         return version
     }
 
-    /// The server cannot move a child item that it does not know, and the Zotero app deletes it with the duplicate at the
-    /// next sync.
-    private func requireSyncedChildren() throws {
-        for key in duplicateKeys {
-            let unsynced: [String]
-            do {
-                unsynced = try unsyncedChildKeys(key)
-            } catch {
-                throw Refusal("The local Zotero database cannot be read (\(error.localizedDescription)), so it is not known whether \(key) has child items that Zotero has not synced yet. If Zotero is open, let it sync and close it.")
+    /// Stops when Zotero has changes that the server does not know and that the merge would lose. A child item of a
+    /// duplicate cannot be moved, and Zotero deletes it with the duplicate at the next sync. A kept item that is in the
+    /// trash of this computer stays there after the sync, with everything that the merge put on it.
+    private func requireNothingUnsynced() throws {
+        let childItems: [String], keptChanged: Bool
+        do {
+            let databases = try localDatabases()
+            childItems = try databases.flatMap { database in
+                try duplicateKeys.flatMap { try database.unsyncedChildKeys(itemKey: $0, target: target) }
             }
-            guard unsynced.isEmpty else {
-                throw Refusal("Zotero has not synced these child items of \(key) yet, so they would be lost: \(unsynced.joined(separator: ", ")). Sync Zotero first.")
-            }
+            keptChanged = try databases.contains { try $0.hasUnsyncedChanges(itemKey: keepKey, target: target) }
+        } catch {
+            throw Refusal("It is not known whether Zotero has changes that it has not synced yet: \(error.localizedDescription). \(Self.howToSync)")
+        }
+        guard childItems.isEmpty else {
+            throw Refusal("Zotero has not synced these child items of the duplicates yet, so they would be lost: \(childItems.joined(separator: ", ")). \(Self.howToSync)")
+        }
+        guard !keptChanged else {
+            throw Refusal("Zotero has changes to the item to keep, \(keepKey), that it has not synced yet. If it is in the trash or deleted there, the merge would put everything on an item that disappears. \(Self.howToSync)")
         }
     }
+
+    /// Zotero locks its database while it is open, so quitting it comes after the sync.
+    static let howToSync = "First let Zotero sync, then quit Zotero, then merge."
 
     // MARK: - Reporting
 
