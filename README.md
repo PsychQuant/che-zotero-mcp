@@ -286,7 +286,7 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 | `academic_compare_papers` | OpenAlex API + Local SQLite | Graph metrics + embeddings |
 | `zotero_to_apa` | Local SQLite | Converts items to APA 7 formatted text |
 | `zotero_normalize_titles` | Local SQLite + Zotero Web API | Reads local, writes via API |
-| `zotero_find_duplicates` | Local SQLite + Zotero Web API | Scan reads local, merge writes via API |
+| `zotero_find_duplicates` | Local SQLite + Zotero Web API | Scan reads local; merge reads and writes via API, and stops if the local database has unsynced attachments or notes below a duplicate or cannot be read |
 | `zotero_set_config` | Local file | `~/.che-zotero-mcp/config.json` |
 | `zotero_get_config` | Local file | `~/.che-zotero-mcp/config.json` |
 
