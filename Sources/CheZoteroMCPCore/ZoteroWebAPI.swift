@@ -203,7 +203,7 @@ public class ZoteroWebAPI {
 
     private static func resolveUserId(apiKey: String) async throws -> Int {
         let url = URL(string: "https://api.zotero.org/keys/\(apiKey)")!
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("3", forHTTPHeaderField: "Zotero-API-Version")
         request.setValue(apiKey, forHTTPHeaderField: "Zotero-API-Key")
 
