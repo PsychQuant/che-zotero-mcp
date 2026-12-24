@@ -90,20 +90,25 @@ Get your Zotero API key at: https://www.zotero.org/settings/keys/new (enable lib
 
 ## Building from Source
 
+Needs Swift 6.2.3 or later: the locked dependencies do not build with older versions.
+
 ```bash
 git clone https://github.com/PsychQuant/che-zotero-mcp.git
 cd che-zotero-mcp
 swift build
+swift build --show-bin-path   # the folder that contains CheZoteroMCP
 ```
 
-`Package.resolved` is in the repository, so every clone builds with the same dependency versions. `mlx-swift-lm` and `mlx-swift` have to match; change their versions together.
+`Package.resolved` is in the repository, so every clone uses the same dependency versions. `mlx-swift-lm` and `mlx-swift` have to match; change their versions together.
 
-**Swift 6.4**: `swift build` also compiles MLX's Metal shaders. If it stops at `CompileMetalFile`, Apple's Metal Toolchain is probably missing. It is a separate download. Do one of these:
+**Metal shaders**: Swift 6.4 also compiles MLX's Metal shaders. If `swift build` stops at `CompileMetalFile`, Apple's Metal Toolchain is probably missing. It is a separate download. Do one of these:
 
 - Install it: `xcodebuild -downloadComponent MetalToolchain`
-- Build without the shaders: `swift build --build-system native`
+- Leave the shaders out: add `--build-system native` to `swift build` and `swift test`
 
-**Semantic search** needs the compiled shaders at run time. A build without them starts and serves the other tools, but MLX needs an `mlx.metallib` file next to the binary before it can compute embeddings.
+Earlier Swift versions always leave the shaders out.
+
+**Semantic search needs the shaders at run time.** A build without them starts and serves the other tools, but `zotero_build_index` and `zotero_semantic_search` need MLX's `mlx.metallib` file next to the binary. Without it, MLX can end the whole server. The MLX Swift README explains [how to build the shaders with Xcode](https://github.com/ml-explore/mlx-swift/blob/0.30.6/README.md#xcodebuild).
 
 **Tests**: some tests in `swift test` read the Zotero library on your Mac or call online services ([#8](https://github.com/PsychQuant/che-zotero-mcp/issues/8)).
 
@@ -296,6 +301,7 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 - macOS 14+
 - Zotero 7+ installed locally
 - Apple Silicon Mac (M1/M2/M3/M4/M5)
+- To build from source: Swift 6.2.3 or later
 
 ## Version History
 
