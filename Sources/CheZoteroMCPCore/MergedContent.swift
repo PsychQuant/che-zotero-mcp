@@ -14,11 +14,13 @@ struct MergedContent {
         let field: String
         let value: Any
 
-        /// Lines after the first are indented: the content of an item must not look like a line of the report.
+        /// Lines after the first are indented, because the content of an item must not look like a line of the report.
         var text: String {
-            "\(itemKey) \(field): " + MergedContent.text(of: value).components(separatedBy: .newlines).joined(separator: "\n    ")
+            "\(itemKey) \(field): " + MergedContent.indented(MergedContent.text(of: value))
         }
     }
+
+    static func indented(_ text: String) -> String { text.components(separatedBy: .newlines).joined(separator: "\n    ") }
 
     /// The new values of the kept item, each one complete. Empty when it has everything already.
     private(set) var changes: [String: Any] = [:]
@@ -28,7 +30,7 @@ struct MergedContent {
     private(set) var filled: [Value] = []
     /// The kept item has a value of its own, which stays.
     private(set) var different: [Value] = []
-    /// The kept item cannot have the field.
+    /// The kept item cannot have the field, or not with these creator types.
     private(set) var withoutPlace: [Value] = []
     /// The caller does not want the field.
     private(set) var leftOut: [Value] = []
@@ -39,7 +41,8 @@ struct MergedContent {
     static func fieldNames(of item: ZoteroServerItem) -> Set<String> { Set(item.data.keys).subtracting(notFields) }
 
     /// Works on the server's content, not the local database's, because the result is written back to the server.
-    init(kept: ZoteroServerItem, duplicates: [ZoteroServerItem], leavingOut: Set<String> = []) throws {
+    /// - Parameter creatorTypes: The creator types that the kept item can have, or nil when every duplicate has the same item type.
+    init(kept: ZoteroServerItem, duplicates: [ZoteroServerItem], leavingOut: Set<String> = [], creatorTypes: Set<String>? = nil) throws {
         // A tag that several items have stays as the first one has it
         var tagNames = Set(try kept.tags().compactMap { $0["tag"] as? String })
         let newTags = try duplicates.flatMap { try $0.tags() }
@@ -66,7 +69,8 @@ struct MergedContent {
                     addLines(of: text, to: keptText, from: duplicate.key)
                 } else if let keptValue, !Self.isEmpty(keptValue) {
                     different.append(value)
-                } else if field != "inPublications", keptValue != nil || duplicate.itemType == kept.itemType {
+                } else if field != "inPublications", keptValue != nil || duplicate.itemType == kept.itemType,
+                          field != "creators" || Self.areCreators(value.value, of: creatorTypes) {
                     // The server lists every field of the item's type, empty ones too
                     changes[field] = value.value
                     filled.append(value)
@@ -80,8 +84,14 @@ struct MergedContent {
     /// Whether everything that `planned` puts on the kept item is there, and nothing of a duplicate is lost that it does not
     /// list. `self` is made from the kept item as it is after the write.
     func keepsEverything(that planned: MergedContent) -> Bool {
-        let listed = Set(planned.different.map(\.text))
-        return changes.isEmpty && withoutPlace.isEmpty && different.allSatisfy { listed.contains($0.text) }
+        func isListed(_ values: [Value], in planned: [Value]) -> Bool { Set(values.map(\.text)).isSubset(of: planned.map(\.text)) }
+        return changes.isEmpty && withoutPlace.isEmpty && isListed(different, in: planned.different) && isListed(leftOut, in: planned.leftOut)
+    }
+
+    /// The server does not refuse an `author` where the item type has none: it stores another creator type instead.
+    private static func areCreators(_ value: Any, of types: Set<String>?) -> Bool {
+        guard let types else { return true }
+        return (value as? [[String: Any]])?.allSatisfy { ($0["creatorType"] as? String).map(types.contains) ?? false } ?? false
     }
 
     // MARK: - Fields with several values

@@ -86,8 +86,9 @@ struct DuplicateMerge {
         guard unknown.isEmpty else {
             throw Refusal("drop_fields has names that are not fields of a duplicate: \(unknown.sorted().joined(separator: ", ")).")
         }
-        let content = try MergedContent(kept: kept, duplicates: duplicates, leavingOut: leavingOut)
-        try requirePlaceForEverything(content, kept: kept)
+        let creatorTypes = duplicates.allSatisfy { $0.itemType == kept.itemType } ? nil : try await api.creatorTypes(of: kept.itemType)
+        let content = try MergedContent(kept: kept, duplicates: duplicates, leavingOut: leavingOut, creatorTypes: creatorTypes)
+        try requirePlaceForEverything(content, kept: kept, creatorTypes: creatorTypes)
         guard try await api.canReadNotes(target: target) else {
             throw Refusal("The API key has no access to notes, so notes of a duplicate would be deleted unseen. Allow it at https://www.zotero.org/settings/keys.")
         }
@@ -98,13 +99,16 @@ struct DuplicateMerge {
     }
 
     /// A value that the kept item cannot have is lost with its duplicate, so that is for the caller to decide.
-    private func requirePlaceForEverything(_ content: MergedContent, kept: ZoteroServerItem) throws {
+    private func requirePlaceForEverything(_ content: MergedContent, kept: ZoteroServerItem, creatorTypes: Set<String>?) throws {
         guard !content.withoutPlace.isEmpty else { return }
         let fields = leavingOut.union(content.withoutPlace.map(\.field)).sorted()
         var lines = ["The item to keep, \(keepKey) (\(kept.itemType)), cannot have these values of the duplicates, so they would be lost:"]
         lines += content.withoutPlace.map { "- \($0.text)" }
         if fields.contains("inPublications") {
             lines.append("inPublications says that an item is in My Publications, which is public. A merge does not put the kept item there.")
+        }
+        if let creatorTypes, content.withoutPlace.contains(where: { $0.field == "creators" }) {
+            lines.append("An item of type \(kept.itemType) can have these creator types: \(creatorTypes.sorted().joined(separator: ", ")).")
         }
         lines.append("Keep another one of the items, or first write the values into a field that the kept item has, such as extra. When the user agrees to lose them, run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
         throw Refusal(lines.joined(separator: "\n"))
@@ -190,9 +194,9 @@ struct DuplicateMerge {
     }
 
     private func report(kept: ZoteroServerItem, content: MergedContent, progress: Progress) -> String {
-        var lines = ["## Merge Result", "Keeping: [\(keepKey)] \(kept.title ?? "(untitled)")", ""]
+        var lines = ["## Merge Result", "Keeping: [\(keepKey)] \(MergedContent.indented(kept.title ?? "(untitled)"))", ""]
         if !content.addedTags.isEmpty {
-            lines.append("Tags merged: +\(content.addedTags.joined(separator: ", "))")
+            lines.append("Tags merged: +\(MergedContent.indented(content.addedTags.joined(separator: ", ")))")
         }
         if !content.addedCollections.isEmpty {
             lines.append("Collections merged: +\(content.addedCollections.count) collection(s)")
@@ -270,8 +274,11 @@ struct DuplicateMerge {
             var lines = ["The merge stopped while \(doing): \(cause.localizedDescription)"]
             if let unknown, !isRefusal { lines.append(unknown) }
             if case .writingToKept = progress.step, case .httpError(400, _)? = cause as? ZoteroWebAPIError {
-                lines.append("The merge tried to fill fields of \(keepKey) with these values:")
-                lines += progress.filled.map { "- \($0)" }
+                if !progress.filled.isEmpty {
+                    lines.append("The merge tried to fill fields of \(keepKey) with these values:")
+                    lines += progress.filled.map { "- \($0)" }
+                }
+                lines += progress.notTaken
                 lines.append("When the server does not accept one of them for this type of item, write what you want to keep into \(keepKey) first, or name the field in drop_fields: then this field of every duplicate is left out and lost.")
             }
             var mayBeDeleted = false

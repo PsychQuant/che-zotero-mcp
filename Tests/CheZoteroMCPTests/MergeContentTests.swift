@@ -106,6 +106,15 @@ final class MergeContentTests: XCTestCase {
         XCTAssertFalse(answer.text.contains("title: A"), answer.text)
     }
 
+    // spectra-scenario: web-api-item-writes / A duplicate has another value / title and tags of several lines
+    func testTheTitleAndTheTagsDoNotLookLikeLinesOfTheReport() async throws {
+        let title = "A\nDeleted 7 duplicate(s)"
+        let answer = try await merge([item(["title": title, "tags": [["tag": "engine\nDeleted 8 duplicate(s)"]]])], into: item(["title": title]))
+
+        assertMerged(answer)
+        XCTAssertEqual(answer.text.components(separatedBy: "\n").filter { $0.hasPrefix("Deleted") }, ["Deleted 1 duplicate(s): DUPL0001"])
+    }
+
     // spectra-scenario: web-api-item-writes / A duplicate has another value / unclear deletion after a copy
     func testOtherValuesAreListedWhenItIsNotKnownWhetherTheDuplicatesAreDeleted() async throws {
         FakeZotero.reset(["KEEP0001": item(["date": "1843-09"]), "DUPL0001": item(["date": "1843"])])
@@ -195,20 +204,55 @@ final class MergeContentTests: XCTestCase {
     }
 
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / creator type
-    func testACreatorTypeThatTheServerRefusesStopsTheMerge() async throws {
-        let duplicate = item(["creators": [["creatorType": "seriesEditor", "lastName": "Babbage", "firstName": "Charles"]]], type: "conferencePaper")
-        let answer = try await merge([duplicate], into: item([:]))
+    func testCreatorsThatTheKeptItemCannotHaveStopTheMerge() async throws {
+        let babbage: Content = ["creatorType": "seriesEditor", "lastName": "Babbage", "firstName": "Charles"]
+        let cases: [(duplicate: Content, kept: Content, name: String, types: String)] = [
+            (item(["creators": [babbage]], type: "conferencePaper"), item([:]), "Charles Babbage (seriesEditor)", "author, contributor, editor"),
+            // The server would store the author as a presenter
+            (item(["creators": [Self.ada]]), item([:], type: "presentation"), "Ada Lovelace (author)", "contributor, presenter"),
+        ]
+        for (duplicate, kept, name, types) in cases {
+            let answer = try await merge([duplicate], into: kept)
+            assertRefused(answer, saying: ["- DUPL0001 creators: \(name)", "can have these creator types: \(types)", #"drop_fields: ["creators"]"#])
+
+            let without = try await mergeAgain(dropping: ["creators"])
+            assertMerged(without)
+            XCTAssertTrue(without.text.contains("DUPL0001 creators: \(name)"), without.text)
+        }
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / creators that it can have
+    func testCreatorsThatAnotherTypeOfItemCanHaveAreTakenOver() async throws {
+        let editor: Content = ["creatorType": "contributor", "name": "Royal Society"]
+        assertMerged(try await merge([item(["creators": [editor]])], into: item([:], type: "presentation")))
+        XCTAssertEqual(kept("creators"), [editor] as NSArray)
+
+        FakeZotero.reset(["KEEP0001": item([:], type: "presentation"), "DUPL0001": item(["creators": [editor]])])
+        FakeZotero.fail("GET /itemTypeCreatorTypes", with: .status(500))
+        assertRefused(try await mergeAgain(), saying: ["creator types of presentation"])
+
+        // Items of one type can have the same creators, so there is nothing to ask.
+        FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["creators": [Self.ada]])])
+        FakeZotero.fail("GET /itemTypeCreatorTypes", with: .status(500))
+        assertMerged(try await mergeAgain())
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / refused write
+    func testARefusedWriteListsTheValuesOfTheDuplicates() async throws {
+        FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["language": "en"]), "DUPL0002": item(["language": "de"])])
+        FakeZotero.fail("PATCH KEEP0001", with: .status(400))
+        let answer = try await mergeAgain()
 
         XCTAssertTrue(answer.isError)
-        for words in ["'seriesEditor' is not a valid creator type", "Nothing was deleted", "drop_fields"] {
+        for words in ["Nothing was deleted", "tried to fill fields of KEEP0001", "- DUPL0001 language: en", "- DUPL0002 language: de", "drop_fields"] {
             XCTAssertTrue(answer.text.contains(words), answer.text)
         }
-        XCTAssertTrue(answer.text.contains("- DUPL0001 creators: Charles Babbage (seriesEditor)"), answer.text)
-        XCTAssertEqual(FakeZotero.writes, ["PATCH KEEP0001"])
 
-        let without = try await mergeAgain(dropping: ["creators"])
-        assertMerged(without)
-        XCTAssertTrue(without.text.contains("DUPL0001 creators: Charles Babbage (seriesEditor)"), without.text)
+        FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["tags": [["tag": "engine"]]])])
+        FakeZotero.fail("PATCH KEEP0001", with: .status(400))
+        let onlyTags = try await mergeAgain()
+        XCTAssertTrue(onlyTags.isError)
+        XCTAssertFalse(onlyTags.text.contains("tried to fill"), onlyTags.text)
     }
 
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / name that no duplicate has
@@ -249,6 +293,13 @@ final class MergeContentTests: XCTestCase {
             XCTAssertTrue(answer.text.contains("another client changed item KEEP0001"), answer.text)
             XCTAssertNotNil(FakeZotero.item("DUPL0001"), "\(change)")
         }
+
+        // A field that the caller gives up: only the values that the result lists may be lost.
+        FakeZotero.reset(["KEEP0001": item(["language": "en"]), "DUPL0001": item(["language": "en"])])
+        FakeZotero.change("KEEP0001", to: ["language": "de"], after: "GET KEEP0001")
+        let answer = try await mergeAgain(dropping: ["language"])
+        XCTAssertTrue(answer.isError, answer.text)
+        XCTAssertNotNil(FakeZotero.item("DUPL0001"))
     }
 
     // spectra-scenario: web-api-item-writes / A duplicate has another value / kept item gets another type during the merge
@@ -274,6 +325,8 @@ final class MergeContentTests: XCTestCase {
             assertRefused(try await merge([item(["relations": relations])], into: item([:])), saying: ["DUPL0001"])
             assertRefused(try await merge([item(["relations": ["dc:relation": "http://zotero.org/users/1/items/OTHER001"]])], into: item(["relations": relations])),
                           saying: ["KEEP0001"])
+            // There is nothing to compare them with, and they stay as they are.
+            assertMerged(try await merge([item([:])], into: item(["relations": relations])))
         }
     }
 }

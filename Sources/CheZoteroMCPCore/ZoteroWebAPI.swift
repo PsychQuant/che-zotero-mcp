@@ -476,6 +476,23 @@ public class ZoteroWebAPI {
         return ZoteroServerItem(key: itemKey, version: version, data: fields)
     }
 
+    /// The creator types that an item of this type can have, such as `author` and `editor`.
+    func creatorTypes(of itemType: String) async throws -> Set<String> {
+        var address = URLComponents(string: "\(baseURL)/itemTypeCreatorTypes")!
+        address.queryItems = [URLQueryItem(name: "itemType", value: itemType)]
+        let (data, response) = try await session.data(for: makeRequest(method: "GET", url: address.url!))
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw ZoteroWebAPIError.networkError("Invalid response")
+        }
+        guard httpResponse.statusCode == 200 else {
+            throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read the creator types of \(itemType)")
+        }
+        guard let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw ZoteroWebAPIError.networkError("Cannot parse the creator types of \(itemType)")
+        }
+        return Set(list.compactMap { $0["creatorType"] as? String })
+    }
+
     /// All attachments and notes below an item, those in the trash too, with the version of the library they were read at.
     /// Throws when the answers do not add up to a complete list.
     func getChildren(itemKey: String, target: LibraryTarget = .user) async throws -> (items: [ZoteroServerItem], libraryVersion: Int) {
