@@ -305,7 +305,7 @@ final class MergeChildItemsTests: XCTestCase {
         let answer = try await merge()
 
         assertRefused(answer, saying: "LOCAL001")
-        XCTAssertTrue(answer.text.contains("Sync"), answer.text)
+        XCTAssertTrue(answer.text.contains("let Zotero sync, then quit Zotero, then merge"), answer.text)
         assertEverythingExists()
     }
 
@@ -345,7 +345,7 @@ final class MergeChildItemsTests: XCTestCase {
         let answer = try await merge()
 
         assertRefused(answer, saying: "locked")
-        XCTAssertTrue(answer.text.contains("close it"), answer.text)
+        XCTAssertTrue(answer.text.contains("quit Zotero"), answer.text)
     }
 
     // spectra-scenario: web-api-item-writes / The Zotero app has child items that the server does not know / same key in another library

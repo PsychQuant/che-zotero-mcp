@@ -382,8 +382,9 @@ extension CheZoteroMCPServer {
             )
         }
 
-        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys) { [reader] key in
-            try reader.unsyncedChildKeys(itemKey: key, target: target)
+        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys) { [zoteroProfiles] in
+            // Not `reader`: it was opened when the server started, and it always reads ~/Zotero.
+            try zoteroProfiles.databasePaths().map { try ZoteroReader(dbPath: $0) }
         }
         return CallTool.Result(content: [.text(try await merge.run())], isError: false)
     }
