@@ -6,36 +6,79 @@ import XCTest
 
 /// The Zotero Web API for items and collections, inside the test process: no request leaves it.
 /// It follows https://www.zotero.org/support/dev/web_api/v3/write_requests: a list in a PATCH replaces the whole list,
-/// and a write that does not carry the item's current version number gets 412.
+/// and a write that does not carry the current version number gets 412. What the page does not say follows the server's
+/// source (https://github.com/zotero/dataserver): deleting an item deletes everything below it, a list of child items
+/// leaves out what is in the trash unless the request asks for it, and it never tells a key without access to notes that
+/// there are any.
 final class FakeZotero: URLProtocol {
     struct Item {
         var version: Int
         var data: [String: Any]
     }
 
+    /// What goes wrong with a request.
+    enum Failure {
+        case status(Int)
+        /// The connection ends without an answer, before or after the server did what was asked.
+        case noAnswer(done: Bool)
+        /// The answer says that there is one more child item than it lists.
+        case incompleteList
+    }
+
+    private struct Event {
+        var request: String
+        var remaining: Int
+        var failure: Failure?
+        var change: (() -> Void)?
+    }
+
     private static let host = "zotero.invalid"
     private static let userID = 1
     private static let lock = NSLock()
     private static var items: [String: Item] = [:]
-    private static var lastVersion = 100
+    private static var libraryVersion = 100
     private static var writeLog: [String] = []
-    private static var changeAfterRead: [String: [String: Any]] = [:]
+    private static var events: [Event] = []
+    private static var notesAccess = true
+    private static var cachedReads = 0
 
-    static func reset(_ data: [String: [String: Any]]) {
+    static func reset(_ data: [String: [String: Any]], keyCanReadNotes: Bool = true) {
         lock.withLock {
-            lastVersion = 100
+            libraryVersion = 100
             items = data.mapValues { Item(version: 100, data: $0) }
             writeLog = []
-            changeAfterRead = [:]
+            events = []
+            notesAccess = keyCanReadNotes
+            cachedReads = 0
         }
     }
 
     static func item(_ key: String) -> Item? { lock.withLock { items[key] } }
     static var writes: [String] { lock.withLock { writeLog } }
+    /// How many reads would have accepted an answer from a cache.
+    static var readsThatAcceptACachedAnswer: Int { lock.withLock { cachedReads } }
+
+    /// The keys of the items directly below an item.
+    static func children(_ key: String) -> Set<String> {
+        lock.withLock { Set(items.filter { $0.value.data["parentItem"] as? String == key }.keys) }
+    }
 
     /// Another client changes the item right after the next time it is read.
     static func change(_ key: String, afterReadTo data: [String: Any]) {
-        lock.withLock { changeAfterRead[key] = data }
+        change(key, to: data, after: "GET \(key)")
+    }
+
+    /// Another client changes or adds an item, or deletes it (nil), right after the given request, such as `GET ITEM0001/children`.
+    static func change(_ key: String, to data: [String: Any]?, after request: String, occurrence: Int = 1) {
+        let change = {
+            guard let data else { return remove([key]) }
+            apply(data, to: key)
+        }
+        lock.withLock { events.append(Event(request: request, remaining: occurrence, change: change)) }
+    }
+
+    static func fail(_ request: String, occurrence: Int = 1, with failure: Failure) {
+        lock.withLock { events.append(Event(request: request, remaining: occurrence, failure: failure)) }
     }
 
     static func makeAPI() -> ZoteroWebAPI {
@@ -49,44 +92,127 @@ final class FakeZotero: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
-        let (status, body) = Self.lock.withLock { Self.answer(request) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        guard let answer = Self.lock.withLock({ Self.serve(request) }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: answer.headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocol(self, didLoad: answer.body)
         client?.urlProtocolDidFinishLoading(self)
     }
 
-    private static func answer(_ request: URLRequest) -> (Int, Data) {
-        guard let url = request.url, url.host == host,
-              let prefix = ["items", "collections"].map({ "/users/\(userID)/\($0)/" }).first(where: url.path.hasPrefix) else { return (501, Data()) }
-        let key = String(url.path.dropFirst(prefix.count))
-        let method = request.httpMethod ?? "GET"
-        if method != "GET" { writeLog.append("\(method) \(key)") }
-        guard let item = items[key] else { return (404, Data()) }
+    private struct Answer {
+        var status: Int
+        var headers: [String: String] = [:]
+        var body = Data()
+    }
 
-        if method == "GET" {
-            let body = try! JSONSerialization.data(withJSONObject: ["key": key, "version": item.version, "data": item.data])
-            if let change = changeAfterRead.removeValue(forKey: key) { apply(change, to: key) }
-            return (200, body)
+    /// Answers a request and lets the events that wait for it happen; nil is a connection that ended without an answer.
+    private static func serve(_ request: URLRequest) -> Answer? {
+        guard let url = request.url, url.host == host else { return Answer(status: 501) }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let method = request.httpMethod ?? "GET"
+        let parameters = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+        if method == "GET", request.cachePolicy != .reloadIgnoringLocalCacheData { cachedReads += 1 }
+
+        let library = "/users/\(userID)"
+        let path = ["\(library)/items/", "\(library)/collections/"].first(where: url.path.hasPrefix).map { String(url.path.dropFirst($0.count)) }
+        let name = "\(method) " + (path ?? parameters["itemKey"] ?? url.path)
+        if method != "GET" { writeLog.append(name) }
+
+        var due: [Event] = []
+        for index in events.indices where events[index].request == name {
+            events[index].remaining -= 1
+            if events[index].remaining == 0 { due.append(events[index]) }
+        }
+        let failure = due.compactMap(\.failure).first
+        switch failure {
+        case .status(let status): return Answer(status: status)
+        case .noAnswer(done: false): return nil
+        default: break
         }
 
-        guard let sent = request.value(forHTTPHeaderField: "If-Unmodified-Since-Version") else { return (428, Data()) }
-        guard Int(sent) == item.version else { return (412, Data("Item has been modified".utf8)) }
+        var answer: Answer
+        if url.path == "/keys/current", method == "GET" {
+            answer = json(["userID": userID, "access": ["user": ["library": true, "files": true, "notes": notesAccess, "write": true]]])
+        } else if url.path == "\(library)/items", method == "DELETE" {
+            answer = delete(parameters["itemKey"]?.components(separatedBy: ",") ?? [], request)
+        } else if let path, path.hasSuffix("/children"), method == "GET" {
+            answer = list(childrenOf: String(path.dropLast("/children".count)), parameters)
+        } else if let path {
+            answer = single(path, method, request)
+        } else {
+            answer = Answer(status: 501)
+        }
+        due.forEach { $0.change?() }
+
+        switch failure {
+        case .noAnswer: return nil
+        case .incompleteList: answer.headers["Total-Results"] = answer.headers["Total-Results"].flatMap(Int.init).map { "\($0 + 1)" }
+        default: break
+        }
+        return answer
+    }
+
+    private static func single(_ key: String, _ method: String, _ request: URLRequest) -> Answer {
+        guard let item = items[key] else { return Answer(status: 404) }
+        if method == "GET" { return json(["key": key, "version": item.version, "data": item.data]) }
+
+        guard let sent = request.value(forHTTPHeaderField: "If-Unmodified-Since-Version") else { return Answer(status: 428) }
+        guard Int(sent) == item.version else { return Answer(status: 412, body: Data("Item has been modified".utf8)) }
         switch method {
         case "PATCH":
-            apply(try! JSONSerialization.jsonObject(with: body(of: request)) as! [String: Any], to: key)
+            let change = try! JSONSerialization.jsonObject(with: body(of: request)) as! [String: Any]
+            if let parent = change["parentItem"] as? String, items[parent] == nil { return Answer(status: 409) }
+            apply(change, to: key)
         case "DELETE":
-            items[key] = nil
+            remove([key])
         default:
-            return (405, Data())
+            return Answer(status: 405)
         }
-        return (204, Data())
+        return Answer(status: 204)
+    }
+
+    /// Several items in one request: all of them or none, with the version number of the library.
+    private static func delete(_ keys: [String], _ request: URLRequest) -> Answer {
+        guard (1...50).contains(keys.count) else { return Answer(status: 400) }
+        guard let sent = request.value(forHTTPHeaderField: "If-Unmodified-Since-Version") else { return Answer(status: 428) }
+        guard Int(sent) == libraryVersion else { return Answer(status: 412, body: Data("Library has been modified".utf8)) }
+        remove(keys)
+        return Answer(status: 204)
+    }
+
+    private static func list(childrenOf key: String, _ parameters: [String: String]) -> Answer {
+        guard items[key] != nil else { return Answer(status: 404) }
+        let all = items.filter { _, item in
+            item.data["parentItem"] as? String == key
+                && (parameters["includeTrashed"] == "1" || item.data["deleted"] == nil)
+                && (notesAccess || item.data["itemType"] as? String != "note")
+        }.sorted { $0.key < $1.key }
+        let page = all.dropFirst(parameters["start"].flatMap(Int.init) ?? 0).prefix(min(parameters["limit"].flatMap(Int.init) ?? 25, 100))
+        var answer = json(page.map { ["key": $0.key, "version": $0.value.version, "data": $0.value.data] as [String: Any] })
+        answer.headers = ["Total-Results": "\(all.count)", "Last-Modified-Version": "\(libraryVersion)"]
+        return answer
+    }
+
+    private static func json(_ object: Any) -> Answer {
+        Answer(status: 200, body: try! JSONSerialization.data(withJSONObject: object))
     }
 
     private static func apply(_ change: [String: Any], to key: String) {
-        lastVersion += 1
-        items[key]?.version = lastVersion
+        libraryVersion += 1
+        items[key, default: Item(version: 0, data: [:])].version = libraryVersion
         items[key]?.data.merge(change) { _, new in new }
+    }
+
+    private static func remove(_ keys: [String]) {
+        libraryVersion += 1
+        var next = keys
+        while let key = next.popLast() {
+            items[key] = nil
+            next += items.filter { $0.value.data["parentItem"] as? String == key }.keys
+        }
     }
 
     /// URLSession hands the body to a URLProtocol as a stream.

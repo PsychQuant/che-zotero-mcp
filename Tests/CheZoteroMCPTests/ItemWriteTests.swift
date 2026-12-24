@@ -124,8 +124,9 @@ final class ItemWriteTests: XCTestCase {
 
         let answer = try await merge()
 
+        XCTAssertTrue(answer.isError, answer.text)
         XCTAssertNotNil(FakeZotero.item("DUPL0001"))
-        XCTAssertTrue(answer.text.contains("DUPL0001: Version conflict"), answer.text)
+        XCTAssertTrue(answer.text.contains("Version conflict") && answer.text.contains("DUPL0001"), answer.text)
     }
 
     // spectra-scenario: web-api-item-writes / The kept item is listed for deletion / kept key among the keys to delete
