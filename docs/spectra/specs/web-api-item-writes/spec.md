@@ -73,7 +73,7 @@ The merge action of `zotero_find_duplicates` SHALL read the kept item and every 
 #### Scenario: The local database is behind
 
 - **WHEN** the kept item or a duplicate has tags, collections or a value of a field on the server that the local database does not have
-- **THEN** the kept item has all these tags and collections afterwards, and each field that its item type has holds the kept item's value or, when that was empty, the value of the first duplicate that has one
+- **THEN** the kept item has all these tags and collections afterwards, and each field that its item type has holds the kept item's value or, when that was empty, the value of the first duplicate that has one; `extra`, the relations and `inPublications` follow the requirement "A merge loses no content without a word"
 
 ##### Example: unsynced content of both items is kept
 
@@ -133,7 +133,7 @@ When `keep_key` is also one of `delete_keys`, the merge action of `zotero_find_d
 ---
 ### Requirement: A merge refuses items that it cannot carry over
 
-The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NOT write anything, when the kept item or a duplicate cannot be read from the Web API, is an attachment, a note or an annotation, or comes without a list of tags or a list of collections. It SHALL do the same when the kept item is in the trash, when the server does not give a complete list of the child items of a duplicate, when `delete_keys` has more than 50 different keys, and, in the personal library, when the server does not say that the API key has access to notes.
+The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NOT write anything, when the kept item or a duplicate cannot be read from the Web API, is an attachment, a note or an annotation, comes without a list of tags or a list of collections, or has relations that the merge has to compare and cannot read. It SHALL do the same when the kept item is in the trash, when the server does not give a complete list of the child items of a duplicate, when `delete_keys` has more than 50 different keys, and, in the personal library, when the server does not say that the API key has access to notes.
 
 #### Scenario: An item that a merge cannot carry over
 
@@ -181,6 +181,12 @@ The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NO
 - **GIVEN** 51 duplicates
 - **WHEN** they are merged in one call
 - **THEN** the tool returns an error that names the limit and no write request is sent
+
+##### Example: unreadable relations
+
+- **GIVEN** a duplicate or a kept item whose `relations` are a text, or name an address that is not a text, and another item of the merge without them or with other ones
+- **WHEN** they are merged
+- **THEN** the tool returns an error that names the item and no write request is sent
 
 ---
 ### Requirement: A key that is not a Zotero key is refused
@@ -349,7 +355,7 @@ The merge SHALL write in this order: the kept item, each child item, the deletio
 ---
 ### Requirement: A change during a merge stops the deletion
 
-After the last move and before the deletion, the merge SHALL read the child items of every duplicate, every duplicate and the kept item again. It SHALL delete only when no duplicate has a child item, every duplicate has the content that the merge read first, and the kept item is not in the trash and has everything that the merge carries over. The deletion SHALL carry the version number that the library had at the first of these reads, so that the server refuses it when anything in the library changed since then.
+After the last move and before the deletion, the merge SHALL read the child items of every duplicate, every duplicate and the kept item again. It SHALL delete only when no duplicate has a child item, every duplicate has the content that the merge read first, and the kept item is not in the trash and has everything that the merge carries over. Having it means that, compared with the kept item as it is then, no duplicate has a value that the merge would still add or that has no place, nor another value that the merge did not find at its first read; a value that another client replaced is lost in the same way as one that it removed. Spaces around a text are not a difference, because the server does not store them. The deletion SHALL carry the version number that the library had at the first of these reads, so that the server refuses it when anything in the library changed since then.
 
 #### Scenario: The library changes during a merge
 
@@ -521,12 +527,14 @@ The merge action of `zotero_find_duplicates` SHALL look at everything that the s
 
 - The kept item gets it when the kept item has nothing there: every field, the creators and the relations. Of several duplicates, the first one that has a value gives it.
 - The kept item has the same value already.
-- The kept item has another value. That one stays, and the result SHALL list the whole value of the duplicate with its key.
+- The kept item has another value. That one stays, and the result SHALL list the whole value of the duplicate with its key. Lines of a value after the first SHALL be indented, so that the content of an item does not look like a line of the report.
 - The kept item cannot have the field, because the server does not give this field for its item type. The merge SHALL then stop before its first write, with an error that lists each such value and names the parameter `drop_fields`. It SHALL treat `inPublications` in the same way, because My Publications is public and the merge does not publish an item.
 
 Two fields hold several values. A line of `extra` that the kept item does not have SHALL be added below its own lines, except when it is of the form `Label: value` and the kept item has that label with another value: that line is listed as another value. A related item that the kept item does not have SHALL be added to its relations, except the items of the merge itself.
 
 The optional parameter `drop_fields` names fields whose values are not taken over. The merge SHALL leave them out and list their values in the result. When `drop_fields` is not a list of names, or a name is not a field of a duplicate, the merge SHALL return an error and SHALL NOT write anything. Tags and collections cannot be named.
+
+When the server refuses the write to the kept item because a field or a creator type is not valid (status 400), the error SHALL list the values of the duplicates that the write put into empty fields, and SHALL say that `drop_fields` leaves the field of every duplicate out.
 
 When the deletion gets no clear answer, the error SHALL list the same values as the result would.
 
@@ -553,6 +561,12 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 - **WHEN** the merge comes to the deletion
 - **THEN** the tool returns an error, no deletion is sent, and the duplicate still exists
 
+##### Example: text with spaces around it
+
+- **GIVEN** a duplicate with the language ` en ` and the date `1843 `, and a kept item with the date `1843`
+- **WHEN** it is merged
+- **THEN** the kept item has the language `en`, which is how the server stores it, and the duplicate is deleted
+
 #### Scenario: A duplicate has another value
 
 - **WHEN** both items have a value for a field, and they differ
@@ -569,6 +583,18 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 - **GIVEN** a duplicate with another date, and a deletion that gets no answer
 - **WHEN** it is merged
 - **THEN** the error lists that date
+
+##### Example: kept item gets another value during the merge
+
+- **GIVEN** a value that the merge wrote to the kept item (a language, the creators, a line of `extra`) or that both items had from the start (a date), and another client that replaces it on the kept item during the merge
+- **WHEN** the merge comes to the deletion
+- **THEN** the tool returns an error that names the kept item, and the duplicate still exists
+
+##### Example: kept item gets another type during the merge
+
+- **GIVEN** two journal articles with the same ISSN, and another client that turns the kept one into a conference paper, which has no ISSN
+- **WHEN** the merge comes to the deletion
+- **THEN** the tool returns an error, and the duplicate still exists
 
 #### Scenario: Both items have extra or relations
 
@@ -620,7 +646,7 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 
 - **GIVEN** a journal article without creators to keep, and a conference paper with a series editor, which the server does not accept for a journal article
 - **WHEN** it is merged
-- **THEN** the tool returns an error with the reason of the server and the name `drop_fields`, nothing is deleted, and with `drop_fields` `creators` the merge is done and the result lists the series editor
+- **THEN** the tool returns an error with the reason of the server, the name of the series editor and the name `drop_fields`, nothing is deleted, and with `drop_fields` `creators` the merge is done and the result lists the series editor
 
 ##### Example: name that no duplicate has
 
