@@ -138,21 +138,35 @@ final class ItemWriteTests: XCTestCase {
         XCTAssertEqual(FakeZotero.writes, [])
     }
 
-    /// A merge does not carry over a file or the text of a note, so deleting one would lose it.
-    func testMergeRefusesAnAttachmentOrNote() async throws {
+    /// Merges a journal article with a duplicate that the merge has to refuse.
+    private func assertMergeRefuses(_ duplicate: [String: Any]?, line: UInt = #line) async throws {
+        try await prepareMerge()
+        defer { test.remove() }
+        var items: [String: [String: Any]] = ["KEEP0001": ["itemType": "journalArticle", "title": "A", "tags": [], "collections": []]]
+        items["DUPL0001"] = duplicate
+        FakeZotero.reset(items)
+
+        let answer = try await merge()
+
+        XCTAssertTrue(answer.isError, answer.text, line: line)
+        XCTAssertEqual(FakeZotero.writes, [], line: line)
+    }
+
+    // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / attachment, note or annotation
+    func testMergeRefusesAnAttachmentNoteOrAnnotation() async throws {
         for type in ["attachment", "note", "annotation"] {
-            try await prepareMerge()
-            FakeZotero.reset([
-                "KEEP0001": ["itemType": "journalArticle", "title": "A", "tags": [], "collections": []],
-                "DUPL0001": ["itemType": type, "tags": [["tag": "dup"]], "collections": []],
-            ])
-
-            let answer = try await merge()
-
-            XCTAssertTrue(answer.isError, answer.text)
-            XCTAssertEqual(FakeZotero.writes, [], type)
-            test.remove()
+            try await assertMergeRefuses(["itemType": type, "tags": [["tag": "dup"]], "collections": []])
         }
+    }
+
+    // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / duplicate without a tag list
+    func testMergeRefusesADuplicateWithoutATagList() async throws {
+        try await assertMergeRefuses(["itemType": "journalArticle", "title": "A", "collections": []])
+    }
+
+    // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / duplicate that the server does not have
+    func testMergeRefusesADuplicateThatTheServerDoesNotHave() async throws {
+        try await assertMergeRefuses(nil)
     }
 
     // MARK: - zotero_normalize_titles
