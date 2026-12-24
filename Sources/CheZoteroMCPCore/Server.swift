@@ -45,7 +45,7 @@ public class CheZoteroMCPServer {
 
         server = Server(
             name: "che-zotero-mcp",
-            version: "1.17.2",
+            version: CheZoteroMCPVersion.current,
             capabilities: .init(tools: .init())
         )
 
