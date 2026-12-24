@@ -8,3 +8,6 @@ DerivedData/
 mcpb/server/*
 !mcpb/server/.gitkeep
 *.mcpb
+
+# Spectra app data
+.spectra/

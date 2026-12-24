@@ -125,22 +125,56 @@ public enum LibraryTarget {
     case group(Int) // groupID
 }
 
+// MARK: - Server Item
+
+/// One answer of the server about an item: its content and the version number that belongs to it.
+public struct ZoteroServerItem {
+    public let key: String
+    public let version: Int
+    public let data: [String: Any]
+
+    public var itemType: String { data["itemType"] as? String ?? "" }
+    public var title: String? { data["title"] as? String }
+
+    /// Throws when the server gave no list (a child item has none), because an empty list would remove the item from all.
+    public func collections() throws -> [String] {
+        guard let collections = data["collections"] as? [String] else {
+            throw ZoteroWebAPIError.writeFailed("the server gives no collections for item \(key) (an attachment or note below another item has none), so nothing was written.")
+        }
+        return collections
+    }
+
+    /// The tags as the server gave them: an automatic tag has a `type` that a write must send back.
+    public func tags() throws -> [[String: Any]] {
+        guard let tags = data["tags"] as? [[String: Any]] else {
+            throw ZoteroWebAPIError.writeFailed("the server gives no tags for item \(key), so nothing was written.")
+        }
+        return tags
+    }
+}
+
 // MARK: - ZoteroWebAPI
 
 public class ZoteroWebAPI {
-    private let baseURL = "https://api.zotero.org"
+    private let baseURL: String
     private let apiKey: String
     private let userId: Int
     private let session: URLSession
 
     /// Initialize with API key and auto-resolved userId.
     /// Use `ZoteroWebAPI.create(apiKey:)` for async initialization.
-    private init(apiKey: String, userId: Int) {
-        self.apiKey = apiKey
-        self.userId = userId
+    private convenience init(apiKey: String, userId: Int) {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: config)
+        self.init(apiKey: apiKey, userId: userId, baseURL: "https://api.zotero.org", session: URLSession(configuration: config))
+    }
+
+    /// Tests pass the address and the session of a fake server.
+    init(apiKey: String, userId: Int, baseURL: String, session: URLSession) {
+        self.apiKey = apiKey
+        self.userId = userId
+        self.baseURL = baseURL
+        self.session = session
     }
 
     /// Create a ZoteroWebAPI instance, resolving userId from the API key.
@@ -284,7 +318,7 @@ public class ZoteroWebAPI {
 
     /// Delete a collection.
     public func deleteCollection(collectionKey: String, version: Int, target: LibraryTarget = .user) async throws {
-        try await delete(path: "\(libraryPath(for: target))/collections/\(collectionKey)", version: version)
+        try await delete(path: "\(libraryPath(for: target))/collections/\(checked(collectionKey))", version: version)
     }
 
     // MARK: - Items
@@ -358,33 +392,20 @@ public class ZoteroWebAPI {
         return try await createItem(itemData, target: target)
     }
 
-    /// Add an item to one or more collections by updating its collections field.
-    /// Requires the item's current version (from local SQLite or a previous API call).
-    public func addItemToCollection(itemKey: String, collectionKeys: [String], currentVersion: Int, target: LibraryTarget = .user) async throws {
-        // PATCH only updates specified fields
-        let body: [String: Any] = ["collections": collectionKeys]
-        try await patch(path: "\(libraryPath(for: target))/items/\(itemKey)", body: body, version: currentVersion)
-    }
-
-    /// Update tags on an item.
-    public func updateTags(itemKey: String, tags: [String], currentVersion: Int, target: LibraryTarget = .user) async throws {
-        let body: [String: Any] = ["tags": tags.map { ["tag": $0] }]
-        try await patch(path: "\(libraryPath(for: target))/items/\(itemKey)", body: body, version: currentVersion)
-    }
-
-    /// Update arbitrary fields on an item (PATCH).
+    /// Update fields on an item (PATCH). A field that is a list, such as tags or collections, replaces the whole list:
+    /// build it from `getItem`, and pass the version of that same answer. A value from the local database may be out of date.
     public func patchItem(itemKey: String, fields: [String: Any], version: Int, target: LibraryTarget = .user) async throws {
-        try await patch(path: "\(libraryPath(for: target))/items/\(itemKey)", body: fields, version: version)
+        try await patch(path: "\(libraryPath(for: target))/items/\(checked(itemKey))", body: fields, version: version)
     }
 
     /// Delete an item.
     public func deleteItem(itemKey: String, version: Int, target: LibraryTarget = .user) async throws {
-        try await delete(path: "\(libraryPath(for: target))/items/\(itemKey)", version: version)
+        try await delete(path: "\(libraryPath(for: target))/items/\(checked(itemKey))", version: version)
     }
 
     /// Get a collection's current version from the API (needed for updates).
     public func getCollectionVersion(collectionKey: String, target: LibraryTarget = .user) async throws -> Int {
-        let url = URL(string: "\(baseURL)\(libraryPath(for: target))/collections/\(collectionKey)")!
+        let url = try URL(string: "\(baseURL)\(libraryPath(for: target))/collections/\(checked(collectionKey))")!
         var request = makeRequest(method: "GET", url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -403,24 +424,32 @@ public class ZoteroWebAPI {
         return version
     }
 
-    public func getItemVersion(itemKey: String, target: LibraryTarget = .user) async throws -> Int {
-        let url = URL(string: "\(baseURL)\(libraryPath(for: target))/items/\(itemKey)")!
+    /// An item's content on the server, together with the version number that a write based on it has to carry.
+    public func getItem(itemKey: String, target: LibraryTarget = .user) async throws -> ZoteroServerItem {
+        let url = try URL(string: "\(baseURL)\(libraryPath(for: target))/items/\(checked(itemKey))")!
         var request = makeRequest(method: "GET", url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let (data, response) = try await session.data(for: request)
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            throw ZoteroWebAPIError.networkError("Failed to get item version")
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw ZoteroWebAPIError.networkError("Invalid response")
+        }
+        guard httpResponse.statusCode == 200 else {
+            throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read item \(itemKey)")
         }
 
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let version = json["version"] as? Int else {
-            throw ZoteroWebAPIError.networkError("Cannot parse item version")
+              let version = json["version"] as? Int,
+              let fields = json["data"] as? [String: Any] else {
+            throw ZoteroWebAPIError.networkError("Cannot parse item \(itemKey)")
         }
 
-        return version
+        return ZoteroServerItem(key: itemKey, version: version, data: fields)
+    }
+
+    public func getItemVersion(itemKey: String, target: LibraryTarget = .user) async throws -> Int {
+        try await getItem(itemKey: itemKey, target: target).version
     }
 
     // MARK: - My Publications
@@ -428,7 +457,7 @@ public class ZoteroWebAPI {
     /// Add or remove an item from "My Publications" by setting inPublications flag.
     public func setInPublications(itemKey: String, inPublications: Bool, version: Int) async throws {
         let body: [String: Any] = ["inPublications": inPublications]
-        try await patch(path: "/users/\(userId)/items/\(itemKey)", body: body, version: version)
+        try await patch(path: "/users/\(userId)/items/\(checked(itemKey))", body: body, version: version)
     }
 
     // MARK: - My Publications (Web API fallback)
@@ -714,6 +743,14 @@ public class ZoteroWebAPI {
         return json
     }
 
+    /// The key, when it is one. Anything else, such as `ABCD1234?`, could address another item than the text names.
+    private func checked(_ key: String) throws -> String {
+        guard key.utf8.count == 8, key.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }) else {
+            throw ZoteroWebAPIError.writeFailed("\"\(key)\" is not a Zotero key (eight capital letters or digits), so nothing was written.")
+        }
+        return key
+    }
+
     private func patch(path: String, body: [String: Any], version: Int) async throws {
         let url = URL(string: "\(baseURL)\(path)")!
         var request = makeRequest(method: "PATCH", url: url)
@@ -727,6 +764,7 @@ public class ZoteroWebAPI {
             throw ZoteroWebAPIError.networkError("Invalid response")
         }
 
+        if httpResponse.statusCode == 412 { throw ZoteroWebAPIError.versionConflict }
         guard httpResponse.statusCode == 204 else {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw ZoteroWebAPIError.httpError(httpResponse.statusCode, body)
@@ -744,6 +782,7 @@ public class ZoteroWebAPI {
             throw ZoteroWebAPIError.networkError("Invalid response")
         }
 
+        if httpResponse.statusCode == 412 { throw ZoteroWebAPIError.versionConflict }
         guard httpResponse.statusCode == 204 else {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw ZoteroWebAPIError.httpError(httpResponse.statusCode, body)
@@ -774,7 +813,7 @@ public enum ZoteroWebAPIError: Error, LocalizedError {
         case .writeFailed(let msg):
             return "Write failed: \(msg)"
         case .versionConflict:
-            return "Version conflict — the item was modified by another client. Try again."
+            return "Version conflict — another client changed this item or collection after it was read, so this write was not made. Try again."
         }
     }
 }

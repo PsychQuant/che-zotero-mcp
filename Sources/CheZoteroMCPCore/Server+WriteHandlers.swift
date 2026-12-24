@@ -168,17 +168,17 @@ extension CheZoteroMCPServer {
         let itemKey = params.arguments?["item_key"]?.stringValue ?? ""
         let collectionKey = params.arguments?["collection_key"]?.stringValue ?? ""
 
-        // Get current version from API
-        let version = try await api.getItemVersion(itemKey: itemKey, target: target)
-
-        // Get current collections for the item (from local SQLite), add the new one
-        let currentCollections = try reader.getItemCollectionKeys(itemKey: itemKey)
-        var updatedCollections = currentCollections
-        if !updatedCollections.contains(collectionKey) {
-            updatedCollections.append(collectionKey)
+        // The list replaces the one on the server, so it comes from the server, with the version it belongs to.
+        let item = try await api.getItem(itemKey: itemKey, target: target)
+        let collections = try item.collections()
+        if collections.contains(collectionKey) {
+            return CallTool.Result(
+                content: [.text("Item \(itemKey) is already in collection \(collectionKey). Nothing was changed.")],
+                isError: false
+            )
         }
 
-        try await api.addItemToCollection(itemKey: itemKey, collectionKeys: updatedCollections, currentVersion: version, target: target)
+        try await api.patchItem(itemKey: itemKey, fields: ["collections": collections + [collectionKey]], version: item.version, target: target)
 
         return CallTool.Result(
             content: [.text("Item \(itemKey) added to collection \(collectionKey).\nNote: Zotero desktop will sync on next cycle.")],
@@ -255,9 +255,12 @@ extension CheZoteroMCPServer {
 
             if !dryRun {
                 do {
-                    let version = try await api.getItemVersion(itemKey: result.itemKey, target: target)
-                    let body: [String: Any] = ["title": result.normalizedTitle]
-                    try await api.patchItem(itemKey: result.itemKey, fields: body, version: version, target: target)
+                    // The new title was computed from the local one, which may be older than the server's.
+                    let item = try await api.getItem(itemKey: result.itemKey, target: target)
+                    guard item.title == result.originalTitle else {
+                        throw ZoteroWebAPIError.writeFailed("the title on the server is different (\(item.title ?? "none")), so it was kept. Sync Zotero, then try again.")
+                    }
+                    try await api.patchItem(itemKey: result.itemKey, fields: ["title": result.normalizedTitle], version: item.version, target: target)
                     output.append("  Status: ✓ Updated")
                 } catch {
                     output.append("  Status: ✗ Error: \(error.localizedDescription)")
@@ -379,93 +382,54 @@ extension CheZoteroMCPServer {
             )
         }
 
-        // Load all items
-        guard let primary = try reader.getItem(key: keepKey) else {
+        if deleteKeys.contains(keepKey) {
             return CallTool.Result(
-                content: [.text("Item not found: \(keepKey)")],
+                content: [.text("keep_key \(keepKey) is also in delete_keys, so the item to keep would be deleted. Nothing was changed.")],
                 isError: true
             )
         }
 
-        var secondaries: [ZoteroItem] = []
+        // Read every item from the server before the first write: the local database may not have the latest tags,
+        // collections and fields, and what is missing here would be overwritten or deleted.
+        let primary = try await mergeableItem(keepKey, api: api, target: target)
+        var secondaries: [ZoteroServerItem] = []
         for key in deleteKeys {
-            guard let item = try reader.getItem(key: key) else {
-                return CallTool.Result(
-                    content: [.text("Item not found: \(key)")],
-                    isError: true
-                )
-            }
-            secondaries.append(item)
+            secondaries.append(try await mergeableItem(key, api: api, target: target))
         }
 
-        // Get collection keys for all items
-        let primaryCollKeys = try reader.getItemCollectionKeys(itemKey: keepKey)
-        let secondaryCollKeys = try deleteKeys.map { try reader.getItemCollectionKeys(itemKey: $0) }
-
-        // Compute merge
-        let merge = DuplicateDetector.computeMerge(
-            primary: primary,
-            secondaries: secondaries,
-            primaryCollectionKeys: primaryCollKeys,
-            secondaryCollectionKeys: secondaryCollKeys
-        )
+        let merge = try DuplicateDetector.computeMerge(primary: primary, secondaries: secondaries)
 
         var output: [String] = []
         output.append("## Merge Result")
-        output.append("Keeping: [\(keepKey)] \(primary.title)")
+        output.append("Keeping: [\(keepKey)] \(primary.title ?? "(untitled)")")
         output.append("")
 
-        // Step 1: Update tags if changed
-        let currentTags = Set(primary.tags)
-        let mergedTagSet = Set(merge.mergedTags)
-        if mergedTagSet != currentTags {
-            let version = try await api.getItemVersion(itemKey: keepKey, target: target)
-            try await api.updateTags(itemKey: keepKey, tags: merge.mergedTags, currentVersion: version, target: target)
-            let addedTags = mergedTagSet.subtracting(currentTags)
-            if !addedTags.isEmpty {
-                output.append("Tags merged: +\(addedTags.sorted().joined(separator: ", "))")
-            }
+        // One write for all changes to the kept item, with the version it was read at
+        var changes: [String: Any] = merge.fieldsToFill
+        if !merge.addedTags.isEmpty {
+            changes["tags"] = try primary.tags() + merge.addedTags
+            output.append("Tags merged: +\(merge.addedTags.compactMap { $0["tag"] as? String }.sorted().joined(separator: ", "))")
         }
-
-        // Step 2: Update collections if changed
-        let currentCollSet = Set(primaryCollKeys)
-        let mergedCollSet = Set(merge.mergedCollectionKeys)
-        if mergedCollSet != currentCollSet {
-            let version = try await api.getItemVersion(itemKey: keepKey, target: target)
-            try await api.addItemToCollection(
-                itemKey: keepKey,
-                collectionKeys: merge.mergedCollectionKeys,
-                currentVersion: version,
-                target: target
-            )
-            let addedColls = mergedCollSet.subtracting(currentCollSet)
-            if !addedColls.isEmpty {
-                output.append("Collections merged: +\(addedColls.count) collection(s)")
-            }
+        if !merge.addedCollections.isEmpty {
+            changes["collections"] = try primary.collections() + merge.addedCollections
+            output.append("Collections merged: +\(merge.addedCollections.count) collection(s)")
         }
-
-        // Step 3: Fill missing fields
         if !merge.fieldsToFill.isEmpty {
-            let version = try await api.getItemVersion(itemKey: keepKey, target: target)
-            // Convert [String: String] to [String: Any]
-            var fields: [String: Any] = [:]
-            for (k, v) in merge.fieldsToFill {
-                fields[k] = v
-            }
-            try await api.patchItem(itemKey: keepKey, fields: fields, version: version, target: target)
             output.append("Fields filled from duplicates: \(merge.fieldsToFill.keys.sorted().joined(separator: ", "))")
         }
+        if !changes.isEmpty {
+            try await api.patchItem(itemKey: keepKey, fields: changes, version: primary.version, target: target)
+        }
 
-        // Step 4: Delete secondaries
+        // Delete each duplicate only if it is still as it was when it was read
         var deletedKeys: [String] = []
         var deleteErrors: [String] = []
-        for key in deleteKeys {
+        for item in secondaries {
             do {
-                let version = try await api.getItemVersion(itemKey: key, target: target)
-                try await api.deleteItem(itemKey: key, version: version, target: target)
-                deletedKeys.append(key)
+                try await api.deleteItem(itemKey: item.key, version: item.version, target: target)
+                deletedKeys.append(item.key)
             } catch {
-                deleteErrors.append("\(key): \(error.localizedDescription)")
+                deleteErrors.append("\(item.key): \(error.localizedDescription)")
             }
         }
 
@@ -481,6 +445,16 @@ extension CheZoteroMCPServer {
         output.append("Note: Zotero desktop will sync on next cycle to reflect changes locally.")
 
         return CallTool.Result(content: [.text(output.joined(separator: "\n"))], isError: false)
+    }
+
+    /// Reads an item for a merge. A merge carries over tags, collections and fields only, so an attachment, note or
+    /// annotation is refused: its file or text would be lost.
+    private func mergeableItem(_ key: String, api: ZoteroWebAPI, target: LibraryTarget) async throws -> ZoteroServerItem {
+        let item = try await api.getItem(itemKey: key, target: target)
+        if ["attachment", "note", "annotation"].contains(item.itemType) {
+            throw ZoteroWebAPIError.writeFailed("item \(key) is of type \(item.itemType), which cannot be merged. Nothing was changed.")
+        }
+        return item
     }
 
     func handleAddAttachment(_ params: CallTool.Parameters) async throws -> CallTool.Result {

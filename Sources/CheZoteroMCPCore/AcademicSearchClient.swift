@@ -312,7 +312,7 @@ public class AcademicSearchClient {
     private func fetch<T: Decodable>(url: URL) async throws -> T {
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("che-zotero-mcp/1.3.3", forHTTPHeaderField: "User-Agent")
+        request.setValue(CheZoteroMCPVersion.userAgent, forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: request)
 

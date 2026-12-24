@@ -26,11 +26,11 @@ public class EmbeddingManager {
     // Persistence
     private let storagePath: String
 
-    public init(modelID: String = EmbeddingManager.defaultModelID) {
+    public init(modelID: String = EmbeddingManager.defaultModelID, storagePath: String? = nil) {
         self.configuration = ModelConfiguration(id: modelID)
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        self.storagePath = "\(home)/.che-zotero-mcp/embeddings.sqlite"
+        self.storagePath = storagePath ?? "\(home)/.che-zotero-mcp/embeddings.sqlite"
 
         // Try to load persisted embeddings on init
         loadFromDisk()

@@ -10,10 +10,10 @@ public class ConfigManager {
     private let configPath: String
     private var config: [String: String]
 
-    public init() throws {
+    public init(configDir: String? = nil) throws {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        self.configDir = "\(home)/.che-zotero-mcp"
-        self.configPath = "\(configDir)/config.json"
+        self.configDir = configDir ?? "\(home)/.che-zotero-mcp"
+        self.configPath = "\(self.configDir)/config.json"
         self.config = try Self.load(from: configPath)
     }
 
