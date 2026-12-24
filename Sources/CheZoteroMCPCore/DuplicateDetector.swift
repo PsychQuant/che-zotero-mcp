@@ -172,36 +172,31 @@ public struct DuplicateDetector {
 
     // MARK: - Merge Logic
 
-    /// Compute merged tags and collections from primary + secondaries.
-    /// Returns fields to update on primary and keys to delete.
+    /// What the primary item is missing and the secondaries have: tags, collections, and values for its empty fields.
+    /// Works on the server's content, not the local database's, because the result is written back to the server.
     public static func computeMerge(
-        primary: ZoteroItem,
-        secondaries: [ZoteroItem],
-        primaryCollectionKeys: [String],
-        secondaryCollectionKeys: [[String]]
-    ) -> (mergedTags: [String], mergedCollectionKeys: [String], fieldsToFill: [String: String]) {
-        // Union tags
-        var allTags = Set(primary.tags)
-        for sec in secondaries {
-            allTags.formUnion(sec.tags)
-        }
+        primary: ZoteroServerItem,
+        secondaries: [ZoteroServerItem]
+    ) throws -> (addedTags: [[String: Any]], addedCollections: [String], fieldsToFill: [String: String]) {
+        // Tags that only the duplicates have; a tag that several items have stays as the first one has it
+        var tagNames = Set(try primary.tags().compactMap { $0["tag"] as? String })
+        let addedTags = try secondaries.flatMap { try $0.tags() }
+            .filter { ($0["tag"] as? String).map { tagNames.insert($0).inserted } ?? false }
 
-        // Union collection keys
-        var allCollections = Set(primaryCollectionKeys)
-        for keys in secondaryCollectionKeys {
-            allCollections.formUnion(keys)
-        }
+        var collectionKeys = Set(try primary.collections())
+        let addedCollections = try secondaries.flatMap { try $0.collections() }
+            .filter { collectionKeys.insert($0).inserted }
 
         // Fill missing fields from secondaries
         let fillableFields = ["abstractNote", "DOI", "url", "volume", "issue", "pages",
                               "publicationTitle", "date", "publisher", "place", "ISBN", "ISSN"]
         var fieldsToFill: [String: String] = [:]
         for fieldName in fillableFields {
-            let primaryValue = primary.allFields[fieldName] ?? ""
+            let primaryValue = primary.data[fieldName] as? String ?? ""
             if primaryValue.isEmpty {
                 // Find first secondary that has this field
                 for sec in secondaries {
-                    if let v = sec.allFields[fieldName], !v.isEmpty {
+                    if let v = sec.data[fieldName] as? String, !v.isEmpty {
                         fieldsToFill[fieldName] = v
                         break
                     }
@@ -209,11 +204,7 @@ public struct DuplicateDetector {
             }
         }
 
-        return (
-            mergedTags: Array(allTags).sorted(),
-            mergedCollectionKeys: Array(allCollections),
-            fieldsToFill: fieldsToFill
-        )
+        return (addedTags: addedTags, addedCollections: addedCollections, fieldsToFill: fieldsToFill)
     }
 
     // MARK: - Title Similarity

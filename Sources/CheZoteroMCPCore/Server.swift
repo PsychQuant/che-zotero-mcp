@@ -15,21 +15,31 @@ public class CheZoteroMCPServer {
     let config: ConfigManager
     let graphEngine: GraphEngine
 
-    public init() async throws {
-        reader = try ZoteroReader()
-        embeddings = EmbeddingManager()
-        academic = AcademicSearchClient()
-        orcid = OrcidClient()
-        doiResolver = DOIResolver(academic: academic)
-        config = try ConfigManager()
+    public convenience init() async throws {
+        let reader = try ZoteroReader()
+        let config = try ConfigManager()
 
         // Load graph engine
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let graphPath = "\(home)/.che-zotero-mcp/graph.bin"
-        graphEngine = try GraphPersistence.load(from: graphPath)
+        let graphEngine = try GraphPersistence.load(from: graphPath)
 
         // Try to initialize Web API (requires ZOTERO_API_KEY env var)
-        webAPI = try? await ZoteroWebAPI.createFromEnvironment()
+        let webAPI = try? await ZoteroWebAPI.createFromEnvironment()
+
+        await self.init(reader: reader, embeddings: EmbeddingManager(), config: config, graphEngine: graphEngine, webAPI: webAPI)
+    }
+
+    /// Tests pass parts that use a temporary folder and a fake Web API.
+    init(reader: ZoteroReader, embeddings: EmbeddingManager, config: ConfigManager, graphEngine: GraphEngine, webAPI: ZoteroWebAPI?) async {
+        self.reader = reader
+        self.embeddings = embeddings
+        self.config = config
+        self.graphEngine = graphEngine
+        self.webAPI = webAPI
+        academic = AcademicSearchClient()
+        orcid = OrcidClient()
+        doiResolver = DOIResolver(academic: academic)
 
         tools = Self.defineTools(hasWebAPI: webAPI != nil)
 
@@ -1010,7 +1020,7 @@ public class CheZoteroMCPServer {
         }
     }
 
-    private func handleToolCall(_ params: CallTool.Parameters) async throws -> CallTool.Result {
+    func handleToolCall(_ params: CallTool.Parameters) async throws -> CallTool.Result {
         do {
             switch params.name {
             // Group Library Tools
