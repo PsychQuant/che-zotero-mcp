@@ -475,7 +475,7 @@ final class MergeContentTests: XCTestCase {
         XCTAssertEqual(kept("shortTitle"), "Draft" as NSString)
     }
 
-    // spectra-scenario: web-api-item-writes / Something is in My Publications / refused write
+    // spectra-scenario: web-api-item-writes / Something is in My Publications / refused write to a public item
     func testARefusedWriteDoesNotProposeToWriteIntoAPublicItem() async throws {
         for (published, allowing) in [(true, true), (false, false)] {
             FakeZotero.reset(["KEEP0001": item(["inPublications": published]), "DUPL0001": item(["language": "en"])])

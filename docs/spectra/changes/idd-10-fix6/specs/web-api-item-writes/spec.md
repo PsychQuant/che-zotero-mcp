@@ -230,7 +230,7 @@ Two things are not seen. Something can be put into My Publications by another cl
 - **WHEN** they are merged without a parameter, with `drop_fields` `ISBN` only, with `allow_my_publications` only, and with both
 - **THEN** the first error asks both questions, the second one only about My Publications, the third one only about the ISBN, and the last merge is done; no error proposes to write the ISBN into another field
 
-##### Example: refused write
+##### Example: refused write to a public item
 
 - **GIVEN** a server that refuses the write to the kept item with status 400
 - **WHEN** a duplicate with a language is merged with `allow_my_publications` into an item in My Publications, and without it into one that is not there
