@@ -38,8 +38,12 @@
   - The Swift library no longer has the public types `ZoteroAPICollection`, `ZoteroAPICollectionData` and `ParentCollection`, which nothing used any more.
 - Tools that change an item or a collection refuse a key that is not eight capital letters or digits (#5).
 
+### Removed
+- The old program and the old `.mcpb` bundle in `mcpb/` are no longer in the repository. Both are files of the GitHub release.
+
 ### Known issues
 - On a new installation, semantic search does not work yet: `zotero_build_index` stops with an error, because the default model has no weights in the format that the server loads (#35).
+- This version was not run on macOS 14 or 15.
 
 ## [1.17.2] - 2026-04-14
 
