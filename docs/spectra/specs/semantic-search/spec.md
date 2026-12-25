@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change 'idd-35-embedding-model'. Update Purpose after archive.
+How the tools find papers in the local Zotero library by meaning: the model that turns a text into a vector, and the index of these vectors.
 
 ## Requirements
 
