@@ -525,11 +525,11 @@ The databases are those in the data folders that the settings of the Zotero prof
 
 The merge action of `zotero_find_duplicates` SHALL look at everything that the server gives for a duplicate, except what identifies the item and where it is: its key, version, item type, dates of adding and changing, whether it is in the trash, and its parent. Each value SHALL end in one of these ways:
 
-- The kept item gets it when the kept item has nothing there: every field, the creators and the relations. Of several duplicates, the first one that has a value gives it. When that would make the value public, the requirement "A merge makes nothing public without a question" applies first.
+- The kept item gets it when the kept item has nothing there: every field, the creators and the relations. Of several duplicates, the first one that has a value gives it.
 - The kept item has the same value already.
-- The kept item has another value. That one stays, and the result SHALL list the whole value of the duplicate with its key. Lines of a value, of the title and of a tag after the first SHALL be indented, so that the content of an item does not look like a line of the report.
+- The kept item has another value. That one stays, and the result SHALL list the whole value of the duplicate with its key. `inPublications` is always of this kind: the merge puts nothing into My Publications, so the result lists it for a duplicate that is there when the kept item is not. Lines of a value, of the title and of a tag after the first SHALL be indented, so that the content of an item does not look like a line of the report.
 - The caller names the field in the parameter `drop_fields`. The kept item does not get it, and the result SHALL list the value.
-- The kept item cannot have the field, because the server does not give this field for its item type, or cannot have the creators, because one of them has a creator type that the server does not name for its item type. The merge SHALL then stop before its first write, with an error that lists each such value and the names that `drop_fields` needs. It SHALL also list every other value of the duplicates that the merge with these names loses: `drop_fields` leaves a field out for every duplicate, so this includes a value that the kept item could have had. It SHALL treat `inPublications` in the same way, because My Publications is public and the merge does not publish an item. When the item types differ, the merge SHALL ask the server which creator types the kept item can have, and SHALL stop before its first write when it gets no answer: the server stores an `author` as another creator type where there are no authors.
+- The kept item cannot have the field, because the server does not give this field for its item type, or cannot have the creators, because one of them has a creator type that the server does not name for its item type. The merge SHALL then stop before its first write, with an error that lists each such value and the names that `drop_fields` needs. It SHALL also list every other value of the duplicates that the merge with these names loses: `drop_fields` leaves a field out for every duplicate, so this includes a value that the kept item could have had. When the item types differ, the merge SHALL ask the server which creator types the kept item can have, and SHALL stop before its first write when it gets no answer: the server stores an `author` as another creator type where there are no authors.
 
 Two fields hold several values. A line of `extra` that the kept item does not have SHALL be added below its own lines, except when it is of the form `Label: value` and the kept item has that label with another value: that line is listed as another value. A related item that the kept item does not have SHALL be added to its relations, except the items of the merge itself.
 
@@ -648,12 +648,6 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 - **GIVEN** the same items
 - **WHEN** they are merged with `drop_fields` `ISBN`
 - **THEN** the tool returns an error that lists `proceedingsTitle`, and no write request is sent
-
-##### Example: My Publications
-
-- **GIVEN** a duplicate in My Publications, and a kept item that is not
-- **WHEN** it is merged
-- **THEN** the tool returns an error that says so; with `drop_fields` `inPublications` the merge is done, and the kept item is still not in My Publications
 
 ##### Example: creator type
 
@@ -846,67 +840,83 @@ When the list of an import has one DOI in two spellings, the second one is found
 ---
 ### Requirement: A merge makes nothing public without a question
 
-An item in My Publications is public, except when it is in the trash: the server shows nothing that is in the trash on the public pages, and it keeps the mark of My Publications there. The server names `inPublications` and `deleted` only for an item that is there, so an item without the name is not there. An answer about My Publications that is there but is neither true nor false is not clear, and neither is an answer about the trash that is not true, false or a number.
+What is in My Publications is public. The merge SHALL NOT decide whether what it writes or moves would become public. It SHALL stop before its first write when one of these is in My Publications, or when the server gives no clear answer about that:
 
-The state of the two items SHALL decide in this way what the merge does with a value that a duplicate would give the kept item:
+- the kept item or a duplicate,
+- an attachment or a note below one of them,
+- what is below such an attachment or note: an image in a note, or an annotation in a file.
 
-| Kept item: trash | Kept item: My Publications | Duplicate: My Publications | Duplicate: trash | The merge |
-| --- | --- | --- | --- | --- |
-| in it, or not clear | any | any | any | stops, because the kept item is in the trash |
-| not in it | not there | any | any | writes the value; nothing becomes public |
-| not in it | there, or not clear | there | not in it | writes the value; it is public already |
-| not in it | there, or not clear | there | in it, or not clear | stops and lists the value |
-| not in it | there, or not clear | not there, or not clear | any | stops and lists the value |
+The trash SHALL make no difference, because an item in the trash keeps its place in My Publications. The server names `inPublications` only for an item that is there, so an answer without the name, or with false, means that the item is not there. Any other answer than true or false is not clear. When the server does not give a complete list of what is below an item, an attachment or a note, the merge SHALL stop before its first write too. The server refuses this list with status 400 for a file of a kind that can have no annotations; such a file has nothing below it.
 
-In the second row, the mark of My Publications of a duplicate stops the merge as a value that the kept item does not get, as the requirement "A merge loses no content without a word" says.
+The error SHALL list the key and the type of everything that is in My Publications or without a clear answer. It SHALL list each value that the merge would write to the kept item whole, with its field and the key of the duplicate; of `extra`, the relations, the tags and the collections, the part that the kept item does not have. It SHALL list each attachment and note that the merge would move. It SHALL name the ways to go on: to take what is listed out of My Publications and run the same merge again, or, after the user agreed, to set the optional parameter `allow_my_publications` to true, with the fields that the user does not want there in `drop_fields`. When a duplicate also has a value that the kept item cannot have, one error SHALL ask both questions, and each one needs its own answer.
 
-When the merge stops because of the last two rows, it SHALL do so before its first write. This applies to every field that the merge writes to the kept item, whatever its name is: the creators, the relations, the lines of `extra`, the tags, the collections, and a field that Zotero adds later. The public pages do not list the tags, but the public search finds an item by its tag. They show neither the collections nor the related items; the merge asks about these too, because it does not change a public item without a question, and the error SHALL say that others cannot see them. When a listed duplicate is in My Publications and in the trash, the error SHALL say that an item in the trash is not public. The error SHALL list each of these values whole, with its field and the key of the duplicate; of `extra`, the relations, the tags and the collections, the part that the kept item does not have. It SHALL name the two ways to go on: to take the kept item out of My Publications and run the same merge again, or to name the fields in `drop_fields`. It SHALL list with them what else the merge with these names loses, as the requirement "A merge loses no content without a word" says. It SHALL NOT propose to write the values into another field of the kept item. The merge SHALL NOT take an item out of My Publications by itself. When the server refuses the write to a public kept item, the error SHALL NOT propose to write a value into the kept item.
+With `allow_my_publications` the merge SHALL NOT look for My Publications and SHALL NOT stop because of it. When the parameter is neither true nor false, the merge SHALL return an error and SHALL NOT write anything. Without anything in My Publications, the merge SHALL NOT ask, whatever the parameter is.
 
-An attachment or a note is public only when the server says so of itself, not because its parent is. The merge SHALL change nothing but the parent of an attachment or a note that it moves, so that a private one stays private.
+The merge SHALL NOT put anything into My Publications or take anything out, and SHALL change nothing but the parent of an attachment or a note that it moves. While something is in My Publications, or with `allow_my_publications`, an error SHALL NOT propose to write a value into the kept item.
 
-#### Scenario: The kept item is public
+Two things are not seen. Something can be put into My Publications by another client after the merge has read it and before the merge ends. And something can be put there in the Zotero app and not be synced yet. The README SHALL say so.
 
-- **WHEN** a merge would write a value of a duplicate to a kept item in My Publications
-- **THEN** it does so only when that duplicate is in My Publications too, and not in the trash
+#### Scenario: Something is in My Publications
+
+- **WHEN** an item of a merge, or something below one, is in My Publications
+- **THEN** nothing is written until the user has agreed or it has been taken out
+
+##### Example: every place
+
+- **GIVEN** a kept item with a note, an image in that note and a file, a duplicate with a language, a note and an image in that note, and a duplicate with a tag, a file, an annotation in that file and a file that can have no annotations
+- **WHEN** one of these eleven has `inPublications` true, `"yes"`, `null`, `0`, `1` or a list, in the trash or not, and they are merged
+- **THEN** the tool returns an error that lists this one and no other one as in My Publications, the language, the tag and what would be moved, and no write request is sent; with `allow_my_publications` the merge is done
+
+##### Example: nothing is there
+
+- **GIVEN** the same items, all without `inPublications` or all with false
+- **WHEN** they are merged, with `allow_my_publications` true, false, `null` or not given
+- **THEN** the merge is done, and the result does not name My Publications
+
+##### Example: nothing to write
+
+- **GIVEN** a kept item in My Publications, and a duplicate that has nothing which the kept item lacks and nothing below it
+- **WHEN** they are merged
+- **THEN** the tool returns an error that lists the kept item, and no write request is sent
 
 ##### Example: every field
 
-- **GIVEN** a kept item in My Publications without any content, and a duplicate of the same type that is not there and has a value in every field of the type, in a field that this version does not know, a contributor, a related item, two tags and a collection, for a journal article, a conference paper and a presentation
-- **WHEN** they are merged, and when a duplicate has only one of these fields
-- **THEN** the tool returns an error that lists each field with its value, and no write request is sent; with `drop_fields` for all of them the merge is done, the kept item is as it was, and the result lists the values
+- **GIVEN** a kept item in My Publications without any content, and a duplicate of the same type that has a value in every field of the type, in a field that this version does not know, a contributor, a related item, two tags and a collection, for a journal article, a conference paper and a presentation
+- **WHEN** they are merged
+- **THEN** the tool returns an error that lists each field with its value, and no write request is sent; with `allow_my_publications` and `drop_fields` for all of them the merge is done, the kept item is as it was, and the result lists the values
 
 ##### Example: taken out of My Publications
 
-- **GIVEN** a kept item in My Publications with the line `Known` in `extra`, and a duplicate that is not there with the lines `PMID: 1` and `Known`
-- **WHEN** they are merged, then the kept item is taken out of My Publications with `zotero_set_in_my_publications`, and they are merged again
-- **THEN** the first merge returns an error that lists `PMID: 1`, and after the second one the kept item has both lines
+- **GIVEN** a kept item, a file below it and a note below a duplicate, all three in My Publications
+- **WHEN** they are taken out one after the other with `zotero_set_in_my_publications`, and the same merge is run before each of these steps and after the last one
+- **THEN** only the last merge is done
 
-##### Example: every state of both items
+##### Example: what the merge changes
 
-- **GIVEN** a kept item and a duplicate with a language, each one with no `inPublications`, false, true or `"yes"`, and with no `deleted`, `0`, `1` or `"yes"`
-- **WHEN** they are merged in each of the 256 combinations
-- **THEN** each merge does what the table says, and one that stops has sent no write request
+- **GIVEN** a duplicate and a note below it in My Publications, and a kept item that is not there
+- **WHEN** they are merged with `allow_my_publications`
+- **THEN** the kept item is still not there, everything that was moved is as it was except for its parent, and the result lists `inPublications` of the duplicate; when both items are there, the kept item still is
 
-##### Example: duplicate in the trash
+##### Example: a value without a place
 
-- **GIVEN** a kept item in My Publications, a duplicate that is there and in the trash with an abstract, and a duplicate that is there and not in the trash with a language
+- **GIVEN** a journal article in My Publications to keep, and a conference paper with an ISBN and a short title
+- **WHEN** they are merged without a parameter, with `drop_fields` `ISBN` only, with `allow_my_publications` only, and with both
+- **THEN** the first error asks both questions, the second one only about My Publications, the third one only about the ISBN, and the last merge is done; no error proposes to write the ISBN into another field
+
+##### Example: refused write to a public item
+
+- **GIVEN** a server that refuses the write to the kept item with status 400
+- **WHEN** a duplicate with a language is merged with `allow_my_publications` into an item in My Publications, and without it into one that is not there
+- **THEN** both errors name `drop_fields`, and only the second one proposes to write a value into the kept item
+
+##### Example: answer that is missing
+
+- **GIVEN** a server that does not give a complete list of what is below the kept item, or below a note or a PDF file of one of the items
 - **WHEN** they are merged
-- **THEN** the tool returns an error that lists the abstract, says that an item in the trash is not public, and does not list the language; with `drop_fields` `abstractNote` the merge is done, and the kept item gets the language and not the abstract
+- **THEN** the tool returns an error, which names that item when the server answered, and no write request is sent
 
-##### Example: answer that is not clear
+##### Example: parameter that is not true or false
 
-- **GIVEN** an item for which the server gives `inPublications` as `"yes"`, as `null`, as `0`, `1` or `7`, or as a list
-- **WHEN** it is the kept item and a duplicate has a language, or it is the duplicate with a language and the kept item is in My Publications
-- **THEN** the tool returns an error that lists the language, and no write request is sent; when the server gives no `inPublications`, or gives false, for the kept item, the merge is done
-
-##### Example: nothing becomes public
-
-- **GIVEN** a kept item in My Publications with a date
-- **WHEN** a duplicate that is there too and has a language is merged into it, and when one that is not there and has another date, a tag that the kept item has, and a note is
-- **THEN** both merges are done, the kept item keeps its date, and the note is not in My Publications
-
-##### Example: several duplicates
-
-- **GIVEN** a journal article in My Publications to keep, a duplicate that is there too with the language `en`, and a conference paper that is not there with an ISBN, a short title and the language `de`
-- **WHEN** they are merged
-- **THEN** the tool returns an error that lists the ISBN as a value that the kept item cannot have and the short title as one that would be public, and not the language `en`; with `drop_fields` for these two the kept item gets the language `en`; when the server refuses the write of the language to a public kept item, the error names `drop_fields` and does not propose to write a value into the kept item
+- **GIVEN** a kept item in My Publications
+- **WHEN** a duplicate is merged with `allow_my_publications` `"true"`, `1` or a list
+- **THEN** the tool returns an error, and no write request is sent
