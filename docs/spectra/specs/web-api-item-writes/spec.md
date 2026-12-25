@@ -133,7 +133,7 @@ When `keep_key` is also one of `delete_keys`, the merge action of `zotero_find_d
 ---
 ### Requirement: A merge refuses items that it cannot carry over
 
-The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NOT write anything, when the kept item or a duplicate cannot be read from the Web API, is an attachment, a note or an annotation, comes without a list of tags or a list of collections, or has relations that the merge has to compare and cannot read. It SHALL do the same when the kept item is in the trash, when the server does not give a complete list of the child items of a duplicate, when `delete_keys` has more than 50 different keys, and, in the personal library, when the server does not say that the API key has access to notes.
+The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NOT write anything, when the kept item or a duplicate cannot be read from the Web API, is an attachment, a note or an annotation, comes without a list of tags or a list of collections, or has relations that the merge has to compare and cannot read. It SHALL do the same when the kept item is in the trash, when the server does not give a complete list of the child items of a duplicate, when `delete_keys` has more than 50 different keys, and, in the personal library, when the server does not say that the API key has access to notes. The server names `deleted` only for an item in the trash: without the name, or with false or `0`, the item is not there, and any other answer SHALL count as being there.
 
 #### Scenario: An item that a merge cannot carry over
 
@@ -169,6 +169,12 @@ The merge action of `zotero_find_duplicates` SHALL return an error, and SHALL NO
 - **GIVEN** the kept item is in the trash
 - **WHEN** a duplicate is merged into it
 - **THEN** the tool returns an error that says so and no write request is sent
+
+##### Example: answer about the trash that is not clear
+
+- **GIVEN** a kept item with `deleted` `"yes"`, `null`, true, `7` or a list
+- **WHEN** a duplicate is merged into it
+- **THEN** the tool returns an error that says so and no write request is sent; with false or `0` the merge is done
 
 ##### Example: incomplete list of child items
 
@@ -840,19 +846,19 @@ When the list of an import has one DOI in two spellings, the second one is found
 ---
 ### Requirement: A merge makes nothing public without a question
 
-What is in My Publications is public. The merge SHALL NOT decide whether what it writes or moves would become public. It SHALL stop before its first write when one of these is in My Publications, or when the server gives no clear answer about that:
+What is in My Publications is public. The merge SHALL NOT decide whether something would become public. It SHALL stop before its first write when one of these is in My Publications, or when the server gives no clear answer about that:
 
 - the kept item or a duplicate,
 - an attachment or a note below one of them,
 - what is below such an attachment or note: an image in a note, or an annotation in a file.
 
-The trash SHALL make no difference, because an item in the trash keeps its place in My Publications. The server names `inPublications` only for an item that is there, so an answer without the name, or with false, means that the item is not there. Any other answer than true or false is not clear. When the server does not give a complete list of what is below an item, an attachment or a note, the merge SHALL stop before its first write too. The server refuses this list with status 400 for a file of a kind that can have no annotations; such a file has nothing below it.
+The trash SHALL make no difference, because an item in the trash keeps its place in My Publications. The server names `inPublications` only for an item that is there, so an answer without the name, or with false, means that the item is not there. Any other answer than true or false is not clear. When the server does not give a complete list of what is below an item, an attachment or a note, the merge SHALL stop before its first write too. The server refuses this list with status 400 for an attachment that can have no annotations: a link to a web address, or a file whose `contentType` is not `application/pdf`, `application/epub+zip` or `text/html`. Such an attachment has nothing below it. For a note or any other attachment, status 400 is a missing list.
 
-The error SHALL list the key and the type of everything that is in My Publications or without a clear answer. It SHALL list each value that the merge would write to the kept item whole, with its field and the key of the duplicate; of `extra`, the relations, the tags and the collections, the part that the kept item does not have. It SHALL list each attachment and note that the merge would move. It SHALL name the ways to go on: to take what is listed out of My Publications and run the same merge again, or, after the user agreed, to set the optional parameter `allow_my_publications` to true, with the fields that the user does not want there in `drop_fields`. When a duplicate also has a value that the kept item cannot have, one error SHALL ask both questions, and each one needs its own answer.
+The error SHALL list the key and the type of everything that is in My Publications or without a clear answer. It SHALL list each value that the merge would write to the kept item whole, with its field and the key of the duplicate; of `extra`, the relations, the tags and the collections, the part that the kept item does not have. It SHALL list each attachment and note that the merge would move. It SHALL say that others may be able to see everything that the kept item has after the merge, what it had before included, and everything that is moved to it; when it lists collections or relations, it SHALL say that Zotero does not show these to others. It SHALL name the duplicates of the list, because the merge deletes them and they are not in My Publications any more afterwards, and SHALL say that the kept item does not take their place there, unless it is there already. It SHALL name the ways to go on: to take what is listed out of My Publications and run the same merge again, or, after the user agreed, to set the optional parameter `allow_my_publications` to true, with the fields that the user does not want there in `drop_fields`. When a duplicate also has a value that the kept item cannot have, one error SHALL ask both questions, and each one needs its own answer.
 
 With `allow_my_publications` the merge SHALL NOT look for My Publications and SHALL NOT stop because of it. When the parameter is neither true nor false, the merge SHALL return an error and SHALL NOT write anything. Without anything in My Publications, the merge SHALL NOT ask, whatever the parameter is.
 
-The merge SHALL NOT put anything into My Publications or take anything out, and SHALL change nothing but the parent of an attachment or a note that it moves. While something is in My Publications, or with `allow_my_publications`, an error SHALL NOT propose to write a value into the kept item.
+The merge SHALL NOT put anything into My Publications. A duplicate leaves it only because the merge deletes the duplicate. The kept item, and everything below the items, SHALL stay in My Publications or out of it as they were. Of an attachment or a note that it moves, the merge SHALL change nothing but the parent. While something is in My Publications, or with `allow_my_publications`, an error SHALL NOT propose to write a value into the kept item.
 
 Two things are not seen. Something can be put into My Publications by another client after the merge has read it and before the merge ends. And something can be put there in the Zotero app and not be synced yet. The README SHALL say so.
 
@@ -865,7 +871,7 @@ Two things are not seen. Something can be put into My Publications by another cl
 
 - **GIVEN** a kept item with a note, an image in that note and a file, a duplicate with a language, a note and an image in that note, and a duplicate with a tag, a file, an annotation in that file and a file that can have no annotations
 - **WHEN** one of these eleven has `inPublications` true, `"yes"`, `null`, `0`, `1` or a list, in the trash or not, and they are merged
-- **THEN** the tool returns an error that lists this one and no other one as in My Publications, the language, the tag and what would be moved, and no write request is sent; with `allow_my_publications` the merge is done
+- **THEN** the tool returns an error that lists this one and no other one as in My Publications, the language, the tag and what would be moved, and no write request is sent; only when this one is a duplicate, the error says that it is not in My Publications any more afterwards and that the kept item does not take its place; with `allow_my_publications` the merge is done
 
 ##### Example: nothing is there
 
@@ -883,7 +889,7 @@ Two things are not seen. Something can be put into My Publications by another cl
 
 - **GIVEN** a kept item in My Publications without any content, and a duplicate of the same type that has a value in every field of the type, in a field that this version does not know, a contributor, a related item, two tags and a collection, for a journal article, a conference paper and a presentation
 - **WHEN** they are merged
-- **THEN** the tool returns an error that lists each field with its value, and no write request is sent; with `allow_my_publications` and `drop_fields` for all of them the merge is done, the kept item is as it was, and the result lists the values
+- **THEN** the tool returns an error that lists each field with its value and says that Zotero does not show others the collections and the related items, and no write request is sent; with `allow_my_publications` and `drop_fields` for all of them the merge is done, the kept item is as it was, and the result lists the values
 
 ##### Example: taken out of My Publications
 
@@ -895,7 +901,7 @@ Two things are not seen. Something can be put into My Publications by another cl
 
 - **GIVEN** a duplicate and a note below it in My Publications, and a kept item that is not there
 - **WHEN** they are merged with `allow_my_publications`
-- **THEN** the kept item is still not there, everything that was moved is as it was except for its parent, and the result lists `inPublications` of the duplicate; when both items are there, the kept item still is
+- **THEN** the kept item is still not there, everything that was moved is as it was except for its parent, and the result lists `inPublications` of the duplicate; when both items are there, the error of the merge without the parameter does not say that the kept item does not take the place, and after the merge the kept item is still there
 
 ##### Example: a value without a place
 
@@ -911,9 +917,9 @@ Two things are not seen. Something can be put into My Publications by another cl
 
 ##### Example: answer that is missing
 
-- **GIVEN** a server that does not give a complete list of what is below the kept item, or below a note or a PDF file of one of the items
+- **GIVEN** a server that does not give a complete list of what is below the kept item, or below a note or a PDF file of one of the items, or that answers with status 400 for a note or a PDF file
 - **WHEN** they are merged
-- **THEN** the tool returns an error, which names that item when the server answered, and no write request is sent
+- **THEN** the tool returns an error, which names that item when the server answered, and no write request is sent; when the server answers with status 400 for a link to a web page and for a ZIP file, the merge is done
 
 ##### Example: parameter that is not true or false
 
