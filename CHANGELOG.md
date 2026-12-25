@@ -37,6 +37,7 @@
   - `skip_existing: false` still skips a DOI that the server has already.
   - The Swift library no longer has the public types `ZoteroAPICollection`, `ZoteroAPICollectionData` and `ParentCollection`, which nothing used any more.
 - Tools that change an item or a collection refuse a key that is not eight capital letters or digits (#5).
+- The `.mcpb` bundle for Claude Desktop starts the program from its own folder. Its manifest named that folder in a form that Claude Desktop does not replace.
 
 ### Removed
 - The old program and the old `.mcpb` bundle in `mcpb/` are no longer in the repository. Both are files of the GitHub release.

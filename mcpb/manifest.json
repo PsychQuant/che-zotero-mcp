@@ -16,7 +16,7 @@
     "type": "binary",
     "entry_point": "server/CheZoteroMCP",
     "mcp_config": {
-      "command": "$DIRNAME/server/CheZoteroMCP",
+      "command": "${__dirname}/server/CheZoteroMCP",
       "args": [],
       "env": {}
     }
