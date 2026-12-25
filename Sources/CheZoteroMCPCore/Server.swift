@@ -177,7 +177,7 @@ public class CheZoteroMCPServer {
             ),
             Tool(
                 name: "zotero_semantic_search",
-                description: "[YOUR LIBRARY] Semantic search within your saved Zotero papers using MLX embeddings (BAAI/bge-m3). Finds items by meaning, not just keywords — useful when the user can't recall exact titles. Requires zotero_build_index first. To discover NEW papers by topic from external databases, use academic_search instead.",
+                description: "[YOUR LIBRARY] Semantic search within your saved Zotero papers using MLX embeddings (bge-m3). Finds items by meaning, not just keywords — useful when the user can't recall exact titles. Requires zotero_build_index first. To discover NEW papers by topic from external databases, use academic_search instead.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -195,7 +195,7 @@ public class CheZoteroMCPServer {
             ),
             Tool(
                 name: "zotero_build_index",
-                description: "[YOUR LIBRARY] Build or rebuild the semantic search index from your Zotero library. Downloads the embedding model on first run (~1.5GB). Index is persisted to disk.",
+                description: "[YOUR LIBRARY] Build or rebuild the semantic search index from your Zotero library. Downloads the embedding model on first run (~1.2 GB). Index is persisted to disk.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([:]),

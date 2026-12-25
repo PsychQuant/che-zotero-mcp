@@ -14,10 +14,15 @@ import SQLite3
 /// Manages embedding generation and vector search for Zotero items.
 public class EmbeddingManager {
 
-    /// Default model: BAAI/bge-m3 (multilingual, 1024-dim, supports Chinese + English)
-    public static let defaultModelID = "BAAI/bge-m3"
+    /// BAAI/bge-m3 (multilingual, 1024-dim, supports Chinese + English), converted to the file format that MLX loads:
+    /// BAAI's own files have none (#35). The 4-bit and 8-bit versions end the program when MLXEmbedders loads them.
+    /// `embed` reads the output as this model needs it, so another model needs another `embed`.
+    public static let defaultModelID = "mlx-community/bge-m3-mlx-fp16"
 
-    private let configuration: ModelConfiguration
+    /// The model has learned positions for this many tokens.
+    static let maxTokens = 8192
+
+    private let configuration = ModelConfiguration(id: EmbeddingManager.defaultModelID)
     private var modelContainer: ModelContainer?
 
     // In-memory index: [itemKey: L2-normalized embedding]
@@ -26,9 +31,7 @@ public class EmbeddingManager {
     // Persistence
     private let storagePath: String
 
-    public init(modelID: String = EmbeddingManager.defaultModelID, storagePath: String? = nil) {
-        self.configuration = ModelConfiguration(id: modelID)
-
+    public init(storagePath: String? = nil) {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         self.storagePath = storagePath ?? "\(home)/.che-zotero-mcp/embeddings.sqlite"
 
@@ -48,31 +51,36 @@ public class EmbeddingManager {
 
     // MARK: - Embedding
 
+    /// The tokens that the model reads, and their positions. bge-m3 is an XLM-RoBERTa model, which counts positions from 2;
+    /// MLXEmbedders would count from 0. A longer text loses its end, but not the token that closes it.
+    static func modelInput(_ encoded: [Int]) -> (tokens: [Int32], positions: [Int32]) {
+        let read = encoded.count > maxTokens ? encoded.prefix(maxTokens - 1) + encoded.suffix(1) : encoded[...]
+        return (read.map { Int32($0) }, read.indices.map { Int32($0 + 2) })
+    }
+
     /// Generate L2-normalized embedding for a single text.
     public func embed(text: String) async throws -> [Float] {
         guard let container = modelContainer else {
             throw EmbeddingError.modelNotLoaded
         }
 
-        let result: [Float] = await container.perform { model, tokenizer, pooler in
-            let encoded = tokenizer.encode(text: text)
-            let seqLen = encoded.count
+        let result: [Float] = await container.perform { model, tokenizer, _ in
+            let input = Self.modelInput(tokenizer.encode(text: text))
+            let seqLen = input.tokens.count
 
             // Create input tensors: [1, seqLen]
-            let tokens = MLXArray(encoded.map { Int32($0) }).reshaped(1, seqLen)
+            let tokens = MLXArray(input.tokens).reshaped(1, seqLen)
+            let positions = MLXArray(input.positions).reshaped(1, seqLen)
             let mask = MLXArray.ones([1, seqLen])
             let tokenTypeIds = MLXArray.zeros([1, seqLen], type: Int32.self)
 
             // Forward pass
-            let output = model(tokens, positionIds: nil, tokenTypeIds: tokenTypeIds, attentionMask: mask)
+            let output = model(tokens, positionIds: positions, tokenTypeIds: tokenTypeIds, attentionMask: mask)
 
-            // Pool and L2-normalize
-            let pooled = pooler(output, mask: mask, normalize: true)
-
-            // Eval and convert to Swift array
-            let flat = pooled.squeezed()
-            eval(flat)
-            return flat.asArray(Float.self)
+            // The vector of bge-m3 is the output for the first token. The model's own pooler adds a layer that it was not
+            // trained to use. 16-bit numbers are too coarse for the length, so normalize in 32 bits.
+            let first = Pooling(strategy: .first)(output).squeezed().asType(.float32)
+            return (first / sqrt((first * first).sum())).asArray(Float.self)
         }
 
         return result
