@@ -76,7 +76,7 @@ Inspired by [54yyyu/zotero-mcp](https://github.com/54yyyu/zotero-mcp) (Python), 
 
 ## Installation
 
-Download `CheZoteroMCP` and `mlx.metallib` from the [latest release](https://github.com/PsychQuant/che-zotero-mcp/releases/latest) into the same folder, for example `~/bin`. Semantic search needs the second file. In version 1.18.0 it does not work on a new installation ([#35](https://github.com/PsychQuant/che-zotero-mcp/issues/35)).
+Download `CheZoteroMCP` and `mlx.metallib` from the [latest release](https://github.com/PsychQuant/che-zotero-mcp/releases/latest) into the same folder, for example `~/bin`. Semantic search needs the second file. It does not work in version 1.18.0 and earlier ([#35](https://github.com/PsychQuant/che-zotero-mcp/issues/35)).
 
 ### Claude Code CLI
 
@@ -268,7 +268,7 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 | `zotero_get_attachments` | Local SQLite | Returns local file paths |
 | `zotero_get_notes` | Local SQLite | |
 | `zotero_get_annotations` | Local SQLite | |
-| `zotero_semantic_search` | Local SQLite + in-memory index | Run `zotero_build_index` first. The first run downloads the model (1.2 GB) to `~/Documents/huggingface`. The first search or build after a start of the server loads it, which takes 1.3 GB of memory, 2 GB with long abstracts |
+| `zotero_semantic_search` | Local SQLite + in-memory index | Run `zotero_build_index` first. The first run downloads the model (1.2 GB) to `~/Documents/huggingface`. After a start of the server, the first build, or the first search of an index, loads it, which takes 1.3 GB of memory, 2 GB with long abstracts |
 | `zotero_build_index` | Local SQLite → local embeddings | Uses MLX on Apple Silicon GPU |
 | `zotero_create_collection` | Zotero Web API | Requires `ZOTERO_API_KEY` |
 | `zotero_add_item_by_doi` | Zotero Web API + OpenAlex | Metadata from OpenAlex, writes via API |

@@ -126,7 +126,7 @@ final class SemanticSearchTests: XCTestCase {
             }
         }
         let answer = try await withoutFile.call("zotero_semantic_search", ["query": "tomato"])
-        XCTAssertTrue(answer.text.contains("could not be loaded: the file mlx.metallib of the release is not in the folder of CheZoteroMCP.\n"), answer.text)
+        XCTAssertTrue(answer.text.contains("could not be loaded: MLX cannot use its GPU code. The file mlx.metallib of the release belongs in the folder of CheZoteroMCP.\n"), answer.text)
         XCTAssertEqual(EmbeddingManager(storagePath: first.folder.appendingPathComponent("embeddings.sqlite").path).indexCount, 1, "the index is as it was")
     }
 
@@ -194,6 +194,100 @@ final class SemanticSearchTests: XCTestCase {
             let found = try await test.call("zotero_semantic_search", ["query": .string(query), "limit": .int(1)])
             XCTAssertFalse(found.isError, found.text)
             XCTAssertTrue(found.text.contains("BAYES001"), found.text)
+        }
+    }
+
+    // spectra-scenario: concurrent-calls / Several calls come at once / reading, writing and storing
+    func testReadingWritingAndStoringAtOnce() {
+        let path = folder.appendingPathComponent("embeddings.sqlite").path
+        let manager = EmbeddingManager(storagePath: path)
+
+        DispatchQueue.concurrentPerform(iterations: 4000) { number in
+            manager.addToIndex(itemKey: "ITEM\(number)", embedding: [0, Float(number)])
+            _ = manager.cosineSimilarity(keyA: "ITEM\(number)", keyB: "ITEM\(number / 2)")
+            _ = manager.modelOfUnusableIndex
+            if number % 400 == 0 { manager.saveToDisk() }
+        }
+        XCTAssertEqual(manager.indexCount, 4000)
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in manager.saveToDisk() }
+
+        XCTAssertEqual(EmbeddingManager(storagePath: path).indexCount, 4000)
+    }
+
+    // spectra-scenario: concurrent-calls / Several calls come at once / reading the library
+    func testReadingTheLibraryAtOnce() async throws {
+        let test = try await TestServer(local: (1...30).map { .init(key: "PAPER\(100 + $0)", fields: ["title": "Tomato plants, part \($0)"]) })
+        defer { test.remove() }
+
+        try await withThrowingTaskGroup(of: (text: String, isError: Bool).self) { group in
+            for number in 1...200 {
+                group.addTask {
+                    try await number % 2 == 0 ? test.call("zotero_search", ["query": "tomato", "limit": .int(30)]) : test.call("zotero_get_recent", ["limit": .int(30)])
+                }
+            }
+            for try await answer in group { XCTAssertTrue(!answer.isError && answer.text.contains("PAPER130"), answer.text) }
+        }
+    }
+
+    // spectra-scenario: concurrent-calls / Several calls come at once / while the model is loading
+    func testOtherToolsWhileTheModelIsLoading() async throws {
+        let first = try await TestServer(local: [.init(key: "TOMATO01", fields: ["title": "Growth of tomato plants"])])
+        defer { first.remove() }
+        let index = EmbeddingManager(storagePath: first.folder.appendingPathComponent("embeddings.sqlite").path)
+        index.addToIndex(itemKey: "TOMATO01", embedding: [0, 1])
+        index.saveToDisk()
+        let (started, hasStarted) = AsyncStream<Void>.makeStream(), (rest, goOn) = AsyncStream<Void>.makeStream()
+        let test = try await first.restarted { path in
+            EmbeddingManager(storagePath: path) { _ in
+                hasStarted.finish()
+                for await _ in rest {}
+                throw URLError(.timedOut)
+            }
+        }
+        let timeout = Task { try await Task.sleep(nanoseconds: 20_000_000_000); XCTFail("a tool waits for the model"); goOn.finish() }
+
+        async let search = test.call("zotero_semantic_search", ["query": "tomato"])
+        for await _ in started {}
+        let found = try await test.call("zotero_search", ["query": "tomato"])
+        let similarity = test.server.embeddings.cosineSimilarity(keyA: "TOMATO01", keyB: "TOMATO01")
+        timeout.cancel()
+        goOn.finish()
+
+        XCTAssertTrue(!found.isError && found.text.contains("TOMATO01"), found.text)
+        XCTAssertEqual(similarity, 1)
+        let failed = try await search
+        XCTAssertTrue(failed.isError)
+    }
+
+    // spectra-scenario: concurrent-calls / Several calls come at once / two builds and a search
+    func testTwoBuildsAndSearchesAtOnce() async throws {
+        try skipWithoutModel()
+        let test = try await TestServer(local: (1...40).map { .init(key: "PAPER\(100 + $0)", fields: ["title": "Tomato plants, part \($0)"]) })
+        defer { test.remove() }
+        let first = try await test.call("zotero_build_index", [:])
+        XCTAssertFalse(first.isError, first.text)
+
+        async let one = test.call("zotero_build_index", [:])
+        async let two = test.call("zotero_build_index", [:])
+        for _ in 1...20 {
+            let found = try await test.call("zotero_semantic_search", ["query": "vegetables", "limit": .int(40)])
+            XCTAssertTrue(found.text.contains("(40 matches)"), found.text)
+        }
+        for built in try await [one, two] { XCTAssertTrue(!built.isError && built.text.contains("40 items"), built.text) }
+
+        let after = try await test.restarted().call("zotero_semantic_search", ["query": "vegetables", "limit": .int(100)])
+        XCTAssertTrue(after.text.contains("(40 matches)"), after.text)
+    }
+
+    // spectra-scenario: semantic-search / The model is needed / without mlx.metallib
+    func testMLXWithoutItsGPUCode() throws {
+        // MLX finds the file beside the test program, or in the bundle that a build with shaders makes.
+        let programs = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        let files = FileManager.default.enumerator(at: programs, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        try XCTSkipIf(files.contains { $0.pathExtension == "metallib" }, "this build has the GPU code of MLX")
+
+        for _ in 1...2 {
+            XCTAssertThrowsError(try EmbeddingManager.limitMemory()) { XCTAssertTrue($0.localizedDescription.contains("metallib"), $0.localizedDescription) }
         }
     }
 

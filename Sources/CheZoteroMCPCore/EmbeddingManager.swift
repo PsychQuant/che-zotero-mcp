@@ -27,12 +27,23 @@ public class EmbeddingManager {
     private let load: Loader
     private let model = LoadedOnce<ModelContainer>()
 
-    /// The model that made the stored index, when that is another one. The vectors of two models cannot be compared, so the
-    /// index is then empty until it is built again.
-    private(set) var modelOfUnusableIndex: String?
+    /// The server answers several calls at once, so the index is only read and written with this lock. It is never held while
+    /// the model is loaded or used, or while the index is stored.
+    private let lock = NSLock()
 
     // In-memory index: [itemKey: L2-normalized embedding]
-    private var embeddings: [String: [Float]] = [:]
+    private var index: [String: [Float]] = [:]
+    private var modelOfOtherIndex: String?
+
+    /// The index as it is now. A later change does not change this copy.
+    private var embeddings: [String: [Float]] { lock.withLock { index } }
+
+    /// The model that made the stored index, when that is another one. The vectors of two models cannot be compared, so the
+    /// index is then empty until it is built again.
+    var modelOfUnusableIndex: String? { lock.withLock { modelOfOtherIndex } }
+
+    /// Held while the index is stored, so that two builds store it one after the other.
+    private let storing = NSLock()
 
     // Persistence
     private let storagePath: String
@@ -42,7 +53,18 @@ public class EmbeddingManager {
     }
 
     static let loadFromHuggingFace: Loader = { progressHandler in
-        try await MLXEmbedders.loadModelContainer(configuration: ModelConfiguration(id: defaultModelID), progressHandler: progressHandler)
+        try limitMemory()
+        // Without withError, an error of MLX ends the program.
+        return try await withError {
+            try await MLXEmbedders.loadModelContainer(configuration: ModelConfiguration(id: defaultModelID), progressHandler: progressHandler)
+        }
+    }
+
+    /// MLX keeps the memory of each calculation for one of the same size. Texts differ in length, so without a limit
+    /// 60 abstracts took 15 GB, and a whole library would take all there is. This is the first use of MLX, so it throws
+    /// when mlx.metallib is missing.
+    static func limitMemory() throws {
+        try withError { Memory.cacheLimit = 100_000_000 }
     }
 
     init(storagePath: String?, load: @escaping Loader) {
@@ -65,18 +87,11 @@ public class EmbeddingManager {
     private func loadedModel(progressHandler: @Sendable @escaping (Progress) -> Void = { _ in }) async throws -> ModelContainer {
         try await model.value { [load] in
             do {
-                // Without withError, an error of MLX ends the program, for example when mlx.metallib is missing.
-                return try await withError { error in
-                    // MLX keeps the memory of each calculation for one of the same size. Texts differ in length, so without
-                    // a limit 60 abstracts took 15 GB, and a whole library would take all there is.
-                    Memory.cacheLimit = 100_000_000
-                    try error.check()
-                    return try await load(progressHandler)
-                }
+                return try await load(progressHandler)
             } catch {
                 let reason = error.localizedDescription
                 throw EmbeddingError.modelNotLoaded(reason: reason.contains("metallib")
-                    ? "the file mlx.metallib of the release is not in the folder of CheZoteroMCP." : reason)
+                    ? "MLX cannot use its GPU code. The file mlx.metallib of the release belongs in the folder of CheZoteroMCP." : reason)
             }
         }
     }
@@ -129,12 +144,12 @@ public class EmbeddingManager {
 
     /// Add or update an item's embedding in the index.
     public func addToIndex(itemKey: String, embedding: [Float]) {
-        embeddings[itemKey] = embedding
+        lock.withLock { index[itemKey] = embedding }
     }
 
     /// Remove an item from the index.
     public func removeFromIndex(itemKey: String) {
-        embeddings.removeValue(forKey: itemKey)
+        lock.withLock { _ = index.removeValue(forKey: itemKey) }
     }
 
     /// Number of items in the index.
@@ -145,7 +160,7 @@ public class EmbeddingManager {
     /// Search the index for items most similar to the query.
     /// Returns (itemKey, similarity) pairs sorted by descending similarity.
     public func search(query: String, limit: Int = 10) async throws -> [(itemKey: String, similarity: Float)] {
-        guard !embeddings.isEmpty else { return [] }
+        guard indexCount > 0 else { return [] }
 
         let queryEmbedding = try await embed(text: query)
 
@@ -168,6 +183,7 @@ public class EmbeddingManager {
     /// Compute cosine similarity between two items by their keys.
     /// Returns nil if either item is not in the index.
     public func cosineSimilarity(keyA: String, keyB: String) -> Float? {
+        let embeddings = self.embeddings
         guard let vecA = embeddings[keyA], let vecB = embeddings[keyB] else { return nil }
         let dim = min(vecA.count, vecB.count)
         var dot: Float = 0
@@ -184,6 +200,10 @@ public class EmbeddingManager {
 
     /// Save all in-memory embeddings to SQLite on disk.
     public func saveToDisk() {
+        storing.withLock { store(embeddings) }
+    }
+
+    private func store(_ embeddings: [String: [Float]]) {
         let dir = (storagePath as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
@@ -232,7 +252,7 @@ public class EmbeddingManager {
         }
 
         sqlite3_exec(db, "COMMIT", nil, nil, nil)
-        modelOfUnusableIndex = nil
+        lock.withLock { modelOfOtherIndex = nil }
     }
 
     /// Load embeddings from SQLite on disk into memory.
@@ -266,10 +286,13 @@ public class EmbeddingManager {
             var vector = [Float](repeating: 0, count: floatCount)
             memcpy(&vector, ptr, blobSize)
 
-            embeddings[key] = vector
+            lock.withLock { index[key] = vector }
             loaded += 1
         }
-        if loaded == 0 { modelOfUnusableIndex = Self.modelOfStoredIndex(in: db) }
+        if loaded == 0 {
+            let other = Self.modelOfStoredIndex(in: db)
+            lock.withLock { modelOfOtherIndex = other }
+        }
 
         return loaded
     }

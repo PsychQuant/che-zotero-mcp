@@ -10,8 +10,9 @@
   - The Swift initializer `EmbeddingManager(modelID:storagePath:)` no longer has `modelID`: the way the vector is read belongs to this model.
 - `zotero_semantic_search` works after a restart of the server without building the index again (#18). It loads the model when it is needed, once for searches at the same time. The server does not load it at the start.
   - When the model cannot be loaded, the error gives the reason, the next search tries again, and the other tools go on. This is also so without `mlx.metallib`, which ended the whole server before.
-  - `EmbeddingError.modelNotLoaded` now has the reason.
+  - In the Swift library, `embed` and `search` load the model themselves, `loadModel` does nothing when it is loaded, and `EmbeddingError.modelNotLoaded` has the reason.
 - Building the index has a limit for the memory that MLX keeps (#35). Without it, 60 abstracts of different lengths took 15 GB. No released version did this, because none could load the model.
+- Calls at the same time do not end the server any more when they read the library (#38). In 1.18.0 and earlier, two searches at once often did. This is also so for a search while the index is built, and for two builds at once.
 
 ## [1.18.0] - 2026-12-26
 

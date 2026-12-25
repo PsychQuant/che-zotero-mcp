@@ -86,7 +86,8 @@ public class ZoteroReader {
             throw ZoteroError.databaseNotFound(self.dbPath)
         }
 
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        // The server answers several calls at once, all with this one connection. Without its mutex, two of them end the program.
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
         let result = sqlite3_open_v2(self.dbPath, &db, flags, nil)
         guard result == SQLITE_OK else {
             throw ZoteroError.cannotOpenDatabase(String(cString: sqlite3_errmsg(db)))
