@@ -65,11 +65,16 @@ public class ReferenceResolver {
     /// Gap between #1 and #2 candidate scores to auto-resolve
     private let ambiguityGap: Double = 0.15
 
-    public init(academic: AcademicSearchClient) {
+    public convenience init(academic: AcademicSearchClient) {
+        self.init(academic: academic, session: nil)
+    }
+
+    /// Tests pass the session of a fake server.
+    init(academic: AcademicSearchClient, session: URLSession?) {
         self.academic = academic
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
-        self.session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
     }
 
     // MARK: - Public API
