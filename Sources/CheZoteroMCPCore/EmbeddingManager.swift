@@ -22,8 +22,14 @@ public class EmbeddingManager {
     /// The model has learned positions for this many tokens.
     static let maxTokens = 8192
 
-    private let configuration = ModelConfiguration(id: EmbeddingManager.defaultModelID)
-    private var modelContainer: ModelContainer?
+    typealias Loader = @Sendable (@Sendable @escaping (Progress) -> Void) async throws -> ModelContainer
+
+    private let load: Loader
+    private let model = LoadedOnce<ModelContainer>()
+
+    /// The model that made the stored index, when that is another one. The vectors of two models cannot be compared, so the
+    /// index is then empty until it is built again.
+    private(set) var modelOfUnusableIndex: String?
 
     // In-memory index: [itemKey: L2-normalized embedding]
     private var embeddings: [String: [Float]] = [:]
@@ -31,7 +37,16 @@ public class EmbeddingManager {
     // Persistence
     private let storagePath: String
 
-    public init(storagePath: String? = nil) {
+    public convenience init(storagePath: String? = nil) {
+        self.init(storagePath: storagePath, load: Self.loadFromHuggingFace)
+    }
+
+    static let loadFromHuggingFace: Loader = { progressHandler in
+        try await MLXEmbedders.loadModelContainer(configuration: ModelConfiguration(id: defaultModelID), progressHandler: progressHandler)
+    }
+
+    init(storagePath: String?, load: @escaping Loader) {
+        self.load = load
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         self.storagePath = storagePath ?? "\(home)/.che-zotero-mcp/embeddings.sqlite"
 
@@ -41,12 +56,29 @@ public class EmbeddingManager {
 
     // MARK: - Model Loading
 
-    /// Load the embedding model. Call once before embedding or searching.
+    /// Load the embedding model, unless it is loaded. `embed` and `search` do so themselves when they need it, and not
+    /// earlier: the model takes more than 1 GB of memory, and many sessions never search.
     public func loadModel(progressHandler: @Sendable @escaping (Progress) -> Void = { _ in }) async throws {
-        modelContainer = try await MLXEmbedders.loadModelContainer(
-            configuration: configuration,
-            progressHandler: progressHandler
-        )
+        _ = try await loadedModel(progressHandler: progressHandler)
+    }
+
+    private func loadedModel(progressHandler: @Sendable @escaping (Progress) -> Void = { _ in }) async throws -> ModelContainer {
+        try await model.value { [load] in
+            do {
+                // Without withError, an error of MLX ends the program, for example when mlx.metallib is missing.
+                return try await withError { error in
+                    // MLX keeps the memory of each calculation for one of the same size. Texts differ in length, so without
+                    // a limit 60 abstracts took 15 GB, and a whole library would take all there is.
+                    Memory.cacheLimit = 100_000_000
+                    try error.check()
+                    return try await load(progressHandler)
+                }
+            } catch {
+                let reason = error.localizedDescription
+                throw EmbeddingError.modelNotLoaded(reason: reason.contains("metallib")
+                    ? "the file mlx.metallib of the release is not in the folder of CheZoteroMCP." : reason)
+            }
+        }
     }
 
     // MARK: - Embedding
@@ -60,11 +92,7 @@ public class EmbeddingManager {
 
     /// Generate L2-normalized embedding for a single text.
     public func embed(text: String) async throws -> [Float] {
-        guard let container = modelContainer else {
-            throw EmbeddingError.modelNotLoaded
-        }
-
-        let result: [Float] = await container.perform { model, tokenizer, _ in
+        try await loadedModel().perform { model, tokenizer, _ in try withError { error in
             let input = Self.modelInput(tokenizer.encode(text: text))
             let seqLen = input.tokens.count
 
@@ -80,10 +108,11 @@ public class EmbeddingManager {
             // The vector of bge-m3 is the output for the first token. The model's own pooler adds a layer that it was not
             // trained to use. 16-bit numbers are too coarse for the length, so normalize in 32 bits.
             let first = Pooling(strategy: .first)(output).squeezed().asType(.float32)
-            return (first / sqrt((first * first).sum())).asArray(Float.self)
-        }
-
-        return result
+            let vector = first / sqrt((first * first).sum())
+            eval(vector)
+            try error.check()
+            return vector.asArray(Float.self)
+        } }
     }
 
     /// Batch embed multiple texts.
@@ -203,6 +232,7 @@ public class EmbeddingManager {
         }
 
         sqlite3_exec(db, "COMMIT", nil, nil, nil)
+        modelOfUnusableIndex = nil
     }
 
     /// Load embeddings from SQLite on disk into memory.
@@ -239,20 +269,30 @@ public class EmbeddingManager {
             embeddings[key] = vector
             loaded += 1
         }
+        if loaded == 0 { modelOfUnusableIndex = Self.modelOfStoredIndex(in: db) }
 
         return loaded
+    }
+
+    private static func modelOfStoredIndex(in db: OpaquePointer?) -> String? {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT model_id FROM embeddings WHERE model_id <> ?1 LIMIT 1", -1, &stmt, nil) == SQLITE_OK else { return nil }
+        sqlite3_bind_text(stmt, 1, defaultModelID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        guard sqlite3_step(stmt) == SQLITE_ROW, let name = sqlite3_column_text(stmt, 0) else { return nil }
+        return String(cString: name)
     }
 }
 
 // MARK: - Error Types
 
 public enum EmbeddingError: Error, LocalizedError {
-    case modelNotLoaded
+    case modelNotLoaded(reason: String)
 
     public var errorDescription: String? {
         switch self {
-        case .modelNotLoaded:
-            return "Embedding model not loaded. Call loadModel() first."
+        case .modelNotLoaded(let reason):
+            return "The model for semantic search, \(EmbeddingManager.defaultModelID), could not be loaded: \(reason)\nThe next zotero_semantic_search or zotero_build_index tries again. The other tools work without it."
         }
     }
 }

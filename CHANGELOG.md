@@ -5,9 +5,13 @@
 ### Fixed
 - Semantic search works on a new installation (#35). `zotero_build_index` failed because the files of the model were not in the format that the server loads. It now downloads `mlx-community/bge-m3-mlx-fp16`, the same model in that format (1.2 GB).
   - The vectors are now those that bge-m3 defines. The server gave the model wrong positions and took the vector from the wrong layer, so its similarities were wrong wherever a model could be loaded.
-  - An index from an earlier version is not used any more. Run `zotero_build_index` once.
+  - An index from an earlier version is not used any more, and the search says so. Run `zotero_build_index` once.
   - The end of a text with more than 8192 tokens is left out, because the model cannot read more.
   - The Swift initializer `EmbeddingManager(modelID:storagePath:)` no longer has `modelID`: the way the vector is read belongs to this model.
+- `zotero_semantic_search` works after a restart of the server without building the index again (#18). It loads the model when it is needed, once for searches at the same time. The server does not load it at the start.
+  - When the model cannot be loaded, the error gives the reason, the next search tries again, and the other tools go on. This is also so without `mlx.metallib`, which ended the whole server before.
+  - `EmbeddingError.modelNotLoaded` now has the reason.
+- Building the index has a limit for the memory that MLX keeps (#35). Without it, 60 abstracts of different lengths took 15 GB. No released version did this, because none could load the model.
 
 ## [1.18.0] - 2026-12-26
 

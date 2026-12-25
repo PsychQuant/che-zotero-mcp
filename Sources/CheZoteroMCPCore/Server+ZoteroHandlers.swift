@@ -149,8 +149,11 @@ extension CheZoteroMCPServer {
         let limit = intFromValue(params.arguments?["limit"]) ?? 10
 
         guard embeddings.indexCount > 0 else {
+            let reason = embeddings.modelOfUnusableIndex.map {
+                "The semantic search index was built with another model, \($0), and cannot be used with \(EmbeddingManager.defaultModelID). Run zotero_build_index to build it again."
+            }
             return CallTool.Result(
-                content: [.text("Semantic search index is empty. Run zotero_build_index first.")],
+                content: [.text(reason ?? "Semantic search index is empty. Run zotero_build_index first.")],
                 isError: true
             )
         }

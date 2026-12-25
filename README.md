@@ -110,7 +110,7 @@ swift build --show-bin-path   # the folder that contains CheZoteroMCP
 
 Earlier Swift versions always leave the shaders out.
 
-**Semantic search needs the shaders at run time.** A build without them starts and serves the other tools, but `zotero_build_index` and `zotero_semantic_search` need MLX's `mlx.metallib` file next to the binary. Without it, MLX can end the whole server. The MLX Swift README explains [how to build the shaders with Xcode](https://github.com/ml-explore/mlx-swift/blob/0.30.6/README.md#xcodebuild).
+**Semantic search needs the shaders at run time.** A build without them starts and serves the other tools, but `zotero_build_index` and `zotero_semantic_search` need MLX's `mlx.metallib` file next to the binary. Without it, these two return an error. The MLX Swift README explains [how to build the shaders with Xcode](https://github.com/ml-explore/mlx-swift/blob/0.30.6/README.md#xcodebuild).
 
 **Tests**: some tests in `swift test` read the Zotero library on your Mac or call online services ([#8](https://github.com/PsychQuant/che-zotero-mcp/issues/8)).
 
@@ -268,7 +268,7 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 | `zotero_get_attachments` | Local SQLite | Returns local file paths |
 | `zotero_get_notes` | Local SQLite | |
 | `zotero_get_annotations` | Local SQLite | |
-| `zotero_semantic_search` | Local SQLite + in-memory index | Run `zotero_build_index` first. The first run downloads the model (1.2 GB) |
+| `zotero_semantic_search` | Local SQLite + in-memory index | Run `zotero_build_index` first. The first run downloads the model (1.2 GB) to `~/Documents/huggingface`. The first search or build after a start of the server loads it, which takes 1.3 GB of memory, 2 GB with long abstracts |
 | `zotero_build_index` | Local SQLite → local embeddings | Uses MLX on Apple Silicon GPU |
 | `zotero_create_collection` | Zotero Web API | Requires `ZOTERO_API_KEY` |
 | `zotero_add_item_by_doi` | Zotero Web API + OpenAlex | Metadata from OpenAlex, writes via API |
