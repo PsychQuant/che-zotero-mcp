@@ -13,6 +13,10 @@ struct DuplicateMerge {
     let target: LibraryTarget
     let keepKey: String
     let duplicateKeys: [String]
+    /// Fields of the duplicates that the kept item must not get.
+    let leavingOut: Set<String>
+    /// The caller knows that something is in My Publications, which is public, and wants the merge.
+    let publicationsAllowed: Bool
     /// Opens every database that the Zotero app on this computer uses.
     let localDatabases: () throws -> [ZoteroReader]
 
@@ -20,57 +24,60 @@ struct DuplicateMerge {
     static let maximumDuplicates = 50
 
     /// - Parameter deleteKeys: A key that is listed twice counts once.
-    init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String],
-         localDatabases: @escaping () throws -> [ZoteroReader]) {
+    init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String], leavingOut: Set<String> = [],
+         publicationsAllowed: Bool = false, localDatabases: @escaping () throws -> [ZoteroReader]) {
         self.api = api
         self.target = target
         self.keepKey = keepKey
         var seen = Set<String>()
         duplicateKeys = deleteKeys.filter { seen.insert($0).inserted }
+        self.leavingOut = leavingOut
+        self.publicationsAllowed = publicationsAllowed
         self.localDatabases = localDatabases
     }
 
     /// Returns the report of a merge that was completed. Throws `NotStarted` when it stopped before the first write, and
     /// `Stopped` when it stopped at a write or later.
     func run() async throws -> String {
-        let (kept, duplicates, children, merge): Input
+        let (kept, duplicates, children, content): Input
+        var progress: Progress
         do {
-            (kept, duplicates, children, merge) = try await readEverything()
+            (kept, duplicates, children, content) = try await readEverything()
+            progress = Progress(keepKey: keepKey, toMove: children, refusedWrite: try adviceForRefusedWrite(content), notTaken: Self.notTaken(content))
         } catch {
             throw NotStarted(cause: error)
         }
 
-        // One write for all changes to the kept item, with the version it was read at
-        var changes: [String: Any] = merge.fieldsToFill
-        if !merge.addedTags.isEmpty { changes["tags"] = try kept.tags() + merge.addedTags }
-        if !merge.addedCollections.isEmpty { changes["collections"] = try kept.collections() + merge.addedCollections }
-
-        var progress = Progress(keepKey: keepKey, toMove: children)
         do {
-            if !changes.isEmpty {
+            if !content.changes.isEmpty {
                 progress.step = .writingToKept
-                try await api.patchItem(itemKey: keepKey, fields: changes, version: kept.version, target: target)
-                progress.writtenToKept = changes.keys.sorted()
+                // One write for all changes to the kept item, with the version it was read at
+                try await api.patchItem(itemKey: keepKey, fields: content.changes, version: kept.version, target: target)
+                progress.writtenToKept = content.changes.keys.sorted()
             }
             for child in children {
+                var version = child.version
+                if content.addsRelation(to: child.key) {
+                    progress.step = .readingAgain(child.key)
+                    version = try await versionAfterNewRelation(child)
+                }
                 progress.step = .moving(child.key)
-                try await api.patchItem(itemKey: child.key, fields: ["parentItem": keepKey], version: child.version, target: target)
+                try await api.patchItem(itemKey: child.key, fields: ["parentItem": keepKey], version: version, target: target)
                 progress.moved.append(child)
             }
             progress.step = .checking
-            let libraryVersion = try await versionWithNothingLeftToLose(duplicates)
+            let libraryVersion = try await versionWithNothingLeftToLose(duplicates, content)
             progress.step = .deleting
             try await api.deleteItems(itemKeys: duplicateKeys, libraryVersion: libraryVersion, target: target)
         } catch {
             throw Stopped(progress: progress, cause: error)
         }
-        return report(kept: kept, merge: merge, moved: progress.moved)
+        return report(kept: kept, content: content, progress: progress)
     }
 
     // MARK: - Reading
 
-    private typealias CarriedOver = (addedTags: [[String: Any]], addedCollections: [String], fieldsToFill: [String: String])
-    private typealias Input = (kept: ZoteroServerItem, duplicates: [ZoteroServerItem], children: [ZoteroServerItem], merge: CarriedOver)
+    private typealias Input = (kept: ZoteroServerItem, duplicates: [ZoteroServerItem], children: [ZoteroServerItem], content: MergedContent)
 
     /// Everything a merge needs, from the server: the local database may not have the latest tags, collections, fields and
     /// child items, and what is missing here would be overwritten or deleted.
@@ -84,13 +91,108 @@ struct DuplicateMerge {
         let kept = try await keptItem()
         var duplicates: [ZoteroServerItem] = []
         for key in duplicateKeys { duplicates.append(try await mergeableItem(key)) }
+        let unknown = duplicates.reduce(leavingOut) { $0.subtracting(MergedContent.fieldNames(of: $1)) }
+        guard unknown.isEmpty else {
+            throw Refusal("drop_fields has names that are not fields of a duplicate: \(unknown.sorted().joined(separator: ", ")).")
+        }
+        let creatorTypes = duplicates.allSatisfy { $0.itemType == kept.itemType } ? nil : try await api.creatorTypes(of: kept.itemType)
+        let content = try MergedContent(kept: kept, duplicates: duplicates, leavingOut: leavingOut, creatorTypes: creatorTypes)
         guard try await api.canReadNotes(target: target) else {
             throw Refusal("The API key has no access to notes, so notes of a duplicate would be deleted unseen. Allow it at https://www.zotero.org/settings/keys.")
         }
         try requireNothingUnsynced()
         var children: [ZoteroServerItem] = []
         for key in duplicateKeys { children += try await api.getChildren(itemKey: key, target: target).items }
-        return (kept, duplicates, children, try DuplicateDetector.computeMerge(primary: kept, secondaries: duplicates))
+        let published = publicationsAllowed ? [] : try await inPublications([kept] + duplicates, children: children)
+        try requireNothingToDecide(content, kept: kept, children: children, published: published, creatorTypes: creatorTypes)
+        return (kept, duplicates, children, content)
+    }
+
+    /// The items of the merge, and everything below them, that are in My Publications or that the server gives no clear answer about.
+    /// The trash makes no difference: an item keeps its place in My Publications there and has it again when it is taken out.
+    private func inPublications(_ items: [ZoteroServerItem], children: [ZoteroServerItem]) async throws -> [ZoteroServerItem] {
+        let below = try await api.getChildren(itemKey: keepKey, target: target).items + children
+        var all = items + below
+        for child in below {
+            do {
+                all += try await api.getChildren(itemKey: child.key, target: target).items
+            } catch ZoteroWebAPIError.httpError(400, _) where child.itemType == "attachment" && !Self.canHaveAnnotations(child) {
+                // Nothing can be below it
+            }
+        }
+        return all.filter { $0.isInPublications != false }
+    }
+
+    /// The server answers 400 to a request for what is below any other attachment.
+    private static func canHaveAnnotations(_ attachment: ZoteroServerItem) -> Bool {
+        attachment.data["linkMode"] as? String != "linked_url"
+            && ["application/pdf", "application/epub+zip", "text/html"].contains(attachment.data["contentType"] as? String)
+    }
+
+    /// The server gives an item a new version when another item gets a relation to it, and it adds the relation there too.
+    private func versionAfterNewRelation(_ child: ZoteroServerItem) async throws -> Int {
+        let now = try await api.getItem(itemKey: child.key, target: target)
+        guard now.hasSameContent(as: child, except: ["relations"]) else { throw ItemChanged(key: child.key) }
+        return now.version
+    }
+
+    /// A value that the kept item cannot have is lost with its duplicate. When something is in My Publications, which is public,
+    /// others may see what the kept item has after the merge. Both are for the caller to decide.
+    private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, children: [ZoteroServerItem],
+                                        published: [ZoteroServerItem], creatorTypes: Set<String>?) throws {
+        let withoutPlace = content.withoutPlace
+        guard !withoutPlace.isEmpty || !published.isEmpty else { return }
+        var lines: [String] = [], choices: [String] = [], others: [String] = []
+        if !withoutPlace.isEmpty {
+            lines.append("The item to keep, \(keepKey) (\(kept.itemType)), cannot have these values of the duplicates, so they would be lost:")
+            lines += Self.list(withoutPlace)
+            if let creatorTypes, withoutPlace.contains(where: { $0.field == "creators" }) {
+                lines.append("An item of type \(kept.itemType) can have these creator types: \(creatorTypes.sorted().joined(separator: ", ")).")
+            }
+            let fields = leavingOut.union(withoutPlace.map(\.field)).sorted()
+            // Next to something public, such a note could publish the value.
+            let first = published.isEmpty && !publicationsAllowed ? ", or after you wrote them into a field that the kept item has, such as extra" : ""
+            choices += ["- Keep another one of the items.",
+                        "- When the user agrees to lose the values\(first), run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))]."]
+            let listed = Self.list(withoutPlace)
+            others = Self.list(try content.leavingOutAlso(fields).notTaken).filter { !listed.contains($0) }
+            if !others.isEmpty { others.insert("A merge with these drop_fields also does not take over these values of the duplicates, so they would be lost too:", at: 0) }
+        }
+        if !published.isEmpty {
+            lines.append("These are in My Publications, which is public, or the server gives no clear answer about that:")
+            lines += published.map(description)
+            if !content.given.isEmpty { lines += ["The merge would write these values of the duplicates to \(keepKey):"] + Self.list(content.given) }
+            if !children.isEmpty {
+                lines.append("The merge would move these attachments and notes to \(keepKey), with everything below them:")
+                lines += children.map { "- \($0.key) (\($0.itemType)) of \($0.data["parentItem"] as? String ?? "a duplicate")" }
+            }
+            lines.append("Others may then be able to see everything that \(keepKey) has after the merge, what it has now included, and everything that is moved to it.")
+            if content.given.contains(where: { ["collections", "relations"].contains($0.field) }) {
+                lines.append("Zotero does not show others the collections and the related items.")
+            }
+            lines.append("The merge puts nothing into My Publications.")
+            let leaving = published.map(\.key).filter(duplicateKeys.contains)
+            if !leaving.isEmpty {
+                lines.append("It deletes the duplicates, so these are not in My Publications any more afterwards: \(leaving.joined(separator: ", ")).")
+                if kept.isInPublications != true {
+                    lines.append("\(keepKey) does not take their place there; zotero_set_in_my_publications can put it there after the merge.")
+                }
+            }
+            choices += ["- To keep everything private, take everything that is listed as in My Publications or without a clear answer out of it (zotero_set_in_my_publications with in_publications: false, for each key), then run the same merge again.",
+                        "- When the user agrees to all of this, run the same merge with allow_my_publications: true. Name a field that the user does not want there in drop_fields too; its values are lost."]
+        }
+        throw Refusal((lines + ["Ask the user what to do:"] + choices + others).joined(separator: "\n"))
+    }
+
+    /// What the caller needs to find an item, attachment or note.
+    private func description(of item: ZoteroServerItem) -> String {
+        let place: String
+        switch item.key {
+        case keepKey: place = "the item to keep"
+        case let key where duplicateKeys.contains(key): place = "a duplicate"
+        default: place = "below \(item.data["parentItem"] as? String ?? "one of the items")"
+        }
+        return "- \(item.key) (\(item.itemType)), \(place)\(item.isInTrash ? ", in the trash" : "")\(item.isInPublications == nil ? ", no clear answer" : "")"
     }
 
     /// Reads an item for a merge. A merge carries over tags, collections, fields and child items, so an attachment, note
@@ -106,13 +208,13 @@ struct DuplicateMerge {
     /// The kept item. In the trash it would disappear, with everything the merge put there, when the trash is emptied.
     private func keptItem() async throws -> ZoteroServerItem {
         let item = try await mergeableItem(keepKey)
-        guard !item.isInTrash else { throw Refusal("The item to keep, \(keepKey), is in the trash. Take it out of the trash first.") }
+        guard !item.isInTrash else { throw Refusal("The item to keep, \(keepKey), is in the trash, or the server gives no clear answer about that. Take it out of the trash first.") }
         return item
     }
 
     /// Makes sure that the kept item has everything a merge keeps, and returns the version of the library for the deletion.
     /// It is the version of the first answer here: a change that these reads do not show makes the deletion fail.
-    private func versionWithNothingLeftToLose(_ duplicates: [ZoteroServerItem]) async throws -> Int {
+    private func versionWithNothingLeftToLose(_ duplicates: [ZoteroServerItem], _ content: MergedContent) async throws -> Int {
         var versions: [Int] = []
         for duplicate in duplicates {
             let below = try await api.getChildren(itemKey: duplicate.key, target: target)
@@ -126,8 +228,8 @@ struct DuplicateMerge {
                 throw ItemChanged(key: duplicate.key)
             }
         }
-        let left = try DuplicateDetector.computeMerge(primary: try await keptItem(), secondaries: duplicates)
-        guard left.addedTags.isEmpty, left.addedCollections.isEmpty, left.fieldsToFill.isEmpty, let version = versions.first else {
+        let left = try MergedContent(kept: try await keptItem(), duplicates: duplicates, leavingOut: leavingOut)
+        guard left.keepsEverything(that: content), let version = versions.first else {
             throw ItemChanged(key: keepKey)
         }
         try requireNothingUnsynced()
@@ -163,19 +265,41 @@ struct DuplicateMerge {
 
     // MARK: - Reporting
 
-    private func report(kept: ZoteroServerItem, merge: CarriedOver, moved: [ZoteroServerItem]) -> String {
-        var lines = ["## Merge Result", "Keeping: [\(keepKey)] \(kept.title ?? "(untitled)")", ""]
-        if !merge.addedTags.isEmpty {
-            lines.append("Tags merged: +\(merge.addedTags.compactMap { $0["tag"] as? String }.sorted().joined(separator: ", "))")
+    private static func list(_ values: [MergedContent.Value]) -> [String] { values.map { "- \($0.text)" } }
+
+    /// What to say when the server refuses the write to the kept item as not valid. It does not say which value it means
+    /// in a form that a program can rely on, so this lists what is lost when the caller leaves out every field of the write.
+    private func adviceForRefusedWrite(_ content: MergedContent) throws -> [String] {
+        let fields = content.changedFields
+        guard !fields.isEmpty else { return [] }
+        return ["The merge tried to write these fields of \(keepKey): \(fields.joined(separator: ", ")). With all of them in drop_fields, it would lose these values of the duplicates:"]
+            + Self.list(try content.leavingOutAlso(fields).notTaken)
+            + ["When the server does not accept the value of one field for this type of item, \(publicationsAllowed ? "" : "write what you want to keep into \(keepKey) first, or ")add only that field to drop_fields: then this field of every duplicate is left out and lost."]
+    }
+
+    /// The values of the duplicates that the kept item does not get.
+    private static func notTaken(_ content: MergedContent) -> [String] {
+        func section(_ title: String, _ values: [MergedContent.Value]) -> [String] {
+            values.isEmpty ? [] : [title] + list(values)
         }
-        if !merge.addedCollections.isEmpty {
-            lines.append("Collections merged: +\(merge.addedCollections.count) collection(s)")
+        return section("The kept item keeps what it has in these fields. The duplicates had:", content.different)
+            + section("Left out because drop_fields names them:", content.leftOut)
+    }
+
+    private func report(kept: ZoteroServerItem, content: MergedContent, progress: Progress) -> String {
+        var lines = ["## Merge Result", "Keeping: [\(keepKey)] \(MergedContent.indented(kept.title ?? "(untitled)"))", ""]
+        if !content.addedTags.isEmpty {
+            lines.append("Tags merged: +\(MergedContent.indented(content.addedTags.joined(separator: ", ")))")
         }
-        if !merge.fieldsToFill.isEmpty {
-            lines.append("Fields filled from duplicates: \(merge.fieldsToFill.keys.sorted().joined(separator: ", "))")
+        if !content.addedCollections.isEmpty {
+            lines.append("Collections merged: +\(content.addedCollections.count) collection(s)")
         }
-        if !moved.isEmpty {
-            lines.append("Child items moved: \(moved.map { "\($0.key) (\($0.itemType))" }.joined(separator: ", "))")
+        if !content.changedFields.isEmpty {
+            lines.append("Fields filled or extended from duplicates: \(content.changedFields.joined(separator: ", "))")
+        }
+        lines += progress.notTaken
+        if !progress.moved.isEmpty {
+            lines.append("Child items moved: \(progress.moved.map { "\($0.key) (\($0.itemType))" }.joined(separator: ", "))")
             lines.append("The kept item may now have the same file or note twice; no child item was compared or deleted.")
         }
         lines += ["", "Deleted \(duplicateKeys.count) duplicate(s): \(duplicateKeys.joined(separator: ", "))", "",
@@ -196,13 +320,17 @@ struct DuplicateMerge {
     }
 
     enum Step {
-        case writingToKept, moving(String), checking, deleting
+        case writingToKept, readingAgain(String), moving(String), checking, deleting
     }
 
     /// How far a merge came.
     struct Progress {
         let keepKey: String
         let toMove: [ZoteroServerItem]
+        /// What to say when the server refuses the write to the kept item as not valid.
+        let refusedWrite: [String]
+        /// The values that are lost with the duplicates, for the caller to read.
+        let notTaken: [String]
         var step = Step.writingToKept
         var writtenToKept: [String] = []
         var moved: [ZoteroServerItem] = []
@@ -228,6 +356,8 @@ struct DuplicateMerge {
             switch progress.step {
             case .writingToKept:
                 (doing, unknown) = ("writing to the kept item \(keepKey)", "It is not known whether the server made this change.")
+            case .readingAgain(let key):
+                (doing, unknown) = ("reading \(key) again before moving it", nil)
             case .moving(let key):
                 (doing, unknown) = ("moving \(key) to \(keepKey)", "It is not known whether the server moved \(key).")
             case .checking:
@@ -237,6 +367,9 @@ struct DuplicateMerge {
             }
             var lines = ["The merge stopped while \(doing): \(cause.localizedDescription)"]
             if let unknown, !isRefusal { lines.append(unknown) }
+            if case .writingToKept = progress.step, case .httpError(400, _)? = cause as? ZoteroWebAPIError {
+                lines += progress.refusedWrite
+            }
             var mayBeDeleted = false
             if case .deleting = progress.step { mayBeDeleted = !isRefusal }
             if case .checking = progress.step, progress.writtenToKept.isEmpty, progress.moved.isEmpty {
@@ -254,6 +387,7 @@ struct DuplicateMerge {
             if !rest.isEmpty {
                 lines.append("Not confirmed as moved: \(rest.map(\.key).joined(separator: ", "))")
             }
+            if mayBeDeleted { lines += progress.notTaken }
             lines.append(mayBeDeleted
                 ? "If the duplicates are gone from the library, the merge is complete. If they are still there, run the same merge again."
                 : "When the cause is gone, the same merge can be run again: it starts from what the server has then.")
