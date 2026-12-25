@@ -150,7 +150,7 @@ final class MergeContentTests: XCTestCase {
 
     // spectra-scenario: web-api-item-writes / Both items have extra or relations / relations
     func testRelationsAreAdded() async throws {
-        func uri(_ key: String) -> String { "http://zotero.org/users/1/items/\(key)" }
+        let uri = FakeZotero.address
         let answer = try await merge(
             [item(["relations": ["dc:relation": [uri("KEEP0001"), uri("DUPL0002"), uri("OTHR0001"), uri("OTHR0002")], "dc:replaces": uri("OLDR0001")]]),
              item(["relations": ["dc:relation": uri("DUPL0001")]])],
@@ -161,6 +161,37 @@ final class MergeContentTests: XCTestCase {
             "dc:relation": [uri("OTHR0001"), uri("OTHR0002")], "dc:replaces": [uri("OLDR0001")],
             "owl:sameAs": ["http://zotero.org/groups/7/items/SAME0001"],
         ] as NSDictionary)
+    }
+
+    // spectra-scenario: web-api-item-writes / Both items have extra or relations / relation to a note of a duplicate
+    func testARelationToANoteOfADuplicateDoesNotStopTheMerge() async throws {
+        let note: Content = ["itemType": "note", "note": "<p>read this</p>", "parentItem": "DUPL0002", "tags": [Content]()]
+        func prepare() {
+            FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["relations": ["dc:relation": FakeZotero.address("NOTE0001")]]),
+                              "DUPL0002": item([:]), "NOTE0001": note])
+        }
+        prepare()
+        assertMerged(try await mergeAgain())
+        XCTAssertEqual(kept("relations"), ["dc:relation": [FakeZotero.address("NOTE0001")]] as NSDictionary)
+        XCTAssertEqual(FakeZotero.children("KEEP0001"), ["NOTE0001"])
+
+        // A change of the note itself still stops it.
+        prepare()
+        FakeZotero.change("NOTE0001", to: ["note": "<p>newer</p>"], after: "PATCH KEEP0001")
+        let changed = try await mergeAgain()
+        XCTAssertTrue(changed.isError)
+        XCTAssertTrue(changed.text.contains("another client changed item NOTE0001"), changed.text)
+        XCTAssertEqual(FakeZotero.children("DUPL0002"), ["NOTE0001"])
+
+        prepare()
+        FakeZotero.fail("GET NOTE0001", with: .status(500))
+        let unread = try await mergeAgain()
+        XCTAssertTrue(unread.isError)
+        for words in ["reading NOTE0001 again", "Not confirmed as moved: NOTE0001", "Nothing was deleted"] {
+            XCTAssertTrue(unread.text.contains(words), "\(words) is not in: \(unread.text)")
+        }
+        XCTAssertFalse(unread.text.contains("not known whether"), unread.text)
+        XCTAssertEqual(FakeZotero.writes, ["PATCH KEEP0001"])
     }
 
     // MARK: - Content that the kept item cannot have
@@ -221,6 +252,27 @@ final class MergeContentTests: XCTestCase {
         }
     }
 
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / creators of another duplicate
+    func testAStoppedMergeListsEverythingThatDropFieldsWouldLose() async throws {
+        let contributor: Content = ["creatorType": "contributor", "name": "Royal Society"]
+        let answer = try await merge(
+            [item(["creators": [Self.ada], "date": "1843"]), item(["creators": [contributor], "language": "en"])],
+            into: item(["date": "1843-09"], type: "presentation"))
+
+        assertRefused(answer, saying: [#"drop_fields: ["creators"]"#])
+        let parts = answer.text.components(separatedBy: "That merge also does not take over")
+        XCTAssertTrue(parts[0].contains("- DUPL0001 creators: Ada Lovelace (author)"), answer.text)
+        let others = try XCTUnwrap(parts.dropFirst().first, answer.text).components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+        XCTAssertEqual(others, ["- DUPL0002 creators: Royal Society (contributor)", "- DUPL0001 date: 1843"], answer.text)
+
+        // The proposed merge loses these values and no others.
+        let without = try await mergeAgain(dropping: ["creators"])
+        assertMerged(without)
+        let lost = without.text.components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+        XCTAssertEqual(Set(lost), Set(others + ["- DUPL0001 creators: Ada Lovelace (author)"]))
+        XCTAssertEqual(kept("language"), "en" as NSString)
+    }
+
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / creators that it can have
     func testCreatorsThatAnotherTypeOfItemCanHaveAreTakenOver() async throws {
         let editor: Content = ["creatorType": "contributor", "name": "Royal Society"]
@@ -239,20 +291,28 @@ final class MergeContentTests: XCTestCase {
 
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / refused write
     func testARefusedWriteListsTheValuesOfTheDuplicates() async throws {
-        FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["language": "en"]), "DUPL0002": item(["language": "de"])])
+        FakeZotero.reset([
+            "KEEP0001": item(["extra": "Citation Key: a"]),
+            "DUPL0001": item(["language": "en", "extra": "PMID: 1", "relations": ["dc:relation": FakeZotero.address("OTHR0001")]]),
+            "DUPL0002": item(["language": "de"]),
+        ])
         FakeZotero.fail("PATCH KEEP0001", with: .status(400))
         let answer = try await mergeAgain()
 
         XCTAssertTrue(answer.isError)
-        for words in ["Nothing was deleted", "tried to fill fields of KEEP0001", "- DUPL0001 language: en", "- DUPL0002 language: de", "drop_fields"] {
-            XCTAssertTrue(answer.text.contains(words), answer.text)
+        for words in ["Nothing was deleted", "tried to write these fields of KEEP0001: extra, language, relations", "- DUPL0001 language: en",
+                      "- DUPL0002 language: de", "- DUPL0001 extra: PMID: 1", "- DUPL0001 relations: ", FakeZotero.address("OTHR0001"), "drop_fields"] {
+            XCTAssertTrue(answer.text.contains(words), "\(words) is not in: \(answer.text)")
         }
+        // Nothing was written, so the kept item has no value of its own that stays.
+        XCTAssertFalse(answer.text.contains("its own value"), answer.text)
 
         FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["tags": [["tag": "engine"]]])])
         FakeZotero.fail("PATCH KEEP0001", with: .status(400))
         let onlyTags = try await mergeAgain()
         XCTAssertTrue(onlyTags.isError)
-        XCTAssertFalse(onlyTags.text.contains("tried to fill"), onlyTags.text)
+        XCTAssertFalse(onlyTags.text.contains("tried to write"), onlyTags.text)
+        XCTAssertFalse(onlyTags.text.contains("drop_fields"), onlyTags.text)
     }
 
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / name that no duplicate has

@@ -26,14 +26,17 @@ struct MergedContent {
     private(set) var changes: [String: Any] = [:]
     private(set) var addedTags: [String] = []
     private(set) var addedCollections: [String] = []
-    /// The kept item gets the value; the relations and the lines of `extra` that are added are in `changes` only.
-    private(set) var filled: [Value] = []
     /// The kept item has a value of its own, which stays.
     private(set) var different: [Value] = []
     /// The kept item cannot have the field, or not with these creator types.
     private(set) var withoutPlace: [Value] = []
     /// The caller does not want the field.
     private(set) var leftOut: [Value] = []
+
+    private let kept: ZoteroServerItem
+    private let duplicates: [ZoteroServerItem]
+    private let leavingOut: Set<String>
+    private let creatorTypes: Set<String>?
 
     /// Not content of its own: what makes the item this item, and the lists that are merged by themselves.
     private static let notFields: Set<String> = ["key", "version", "itemType", "dateAdded", "dateModified", "deleted", "parentItem", "tags", "collections"]
@@ -43,6 +46,11 @@ struct MergedContent {
     /// Works on the server's content, not the local database's, because the result is written back to the server.
     /// - Parameter creatorTypes: The creator types that the kept item can have, or nil when every duplicate has the same item type.
     init(kept: ZoteroServerItem, duplicates: [ZoteroServerItem], leavingOut: Set<String> = [], creatorTypes: Set<String>? = nil) throws {
+        self.kept = kept
+        self.duplicates = duplicates
+        self.leavingOut = leavingOut
+        self.creatorTypes = creatorTypes
+
         // A tag that several items have stays as the first one has it
         var tagNames = Set(try kept.tags().compactMap { $0["tag"] as? String })
         let newTags = try duplicates.flatMap { try $0.tags() }
@@ -73,12 +81,29 @@ struct MergedContent {
                           field != "creators" || Self.areCreators(value.value, of: creatorTypes) {
                     // The server lists every field of the item's type, empty ones too
                     changes[field] = value.value
-                    filled.append(value)
                 } else {
                     withoutPlace.append(value)
                 }
             }
         }
+    }
+
+    /// The fields that `changes` writes; tags and collections are none.
+    var changedFields: [String] { changes.keys.filter { !["tags", "collections"].contains($0) }.sorted() }
+
+    /// The values that the kept item could have or has otherwise, and that are lost with the duplicates.
+    var notTaken: [Value] { leftOut + different }
+
+    /// The same merge when the caller names these fields in `drop_fields` too. What an error proposes comes from here, so
+    /// that it lists everything which the proposed merge loses.
+    func leavingOutAlso(_ fields: [String]) throws -> MergedContent {
+        try MergedContent(kept: kept, duplicates: duplicates, leavingOut: leavingOut.union(fields), creatorTypes: creatorTypes)
+    }
+
+    /// Whether the merge writes a relation to this item.
+    func addsRelation(to itemKey: String) -> Bool {
+        let relations = changes["relations"] as? [String: [String]] ?? [:]
+        return relations.values.joined().contains { Self.isAddress($0, of: itemKey) }
     }
 
     /// Whether everything that `planned` puts on the kept item is there, and nothing of a duplicate is lost that it does not
@@ -125,12 +150,14 @@ struct MergedContent {
         var new = old
         for (kind, addresses) in try duplicate.relations() {
             let missing = addresses.filter { address in
-                !(old[kind] ?? []).contains(address) && !mergedKeys.contains { address.hasSuffix("/items/\($0)") }
+                !(old[kind] ?? []).contains(address) && !mergedKeys.contains { Self.isAddress(address, of: $0) }
             }
             if !missing.isEmpty { new[kind, default: []] += missing }
         }
         if new != old { changes["relations"] = new }
     }
+
+    private static func isAddress(_ address: String, of itemKey: String) -> Bool { address.hasSuffix("/items/\(itemKey)") }
 
     // MARK: - Values
 

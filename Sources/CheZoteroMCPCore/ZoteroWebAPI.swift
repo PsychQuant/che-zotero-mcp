@@ -138,8 +138,8 @@ public struct ZoteroServerItem {
     var isInTrash: Bool { (data["deleted"] as? Int ?? 0) != 0 }
 
     /// Whether another answer has the same content, whatever its version number is.
-    func hasSameContent(as other: ZoteroServerItem) -> Bool {
-        func content(_ item: ZoteroServerItem) -> NSDictionary { item.data.filter { $0.key != "version" } as NSDictionary }
+    func hasSameContent(as other: ZoteroServerItem, except fields: Set<String> = []) -> Bool {
+        func content(_ item: ZoteroServerItem) -> NSDictionary { item.data.filter { $0.key != "version" && !fields.contains($0.key) } as NSDictionary }
         return content(self) == content(other)
     }
 

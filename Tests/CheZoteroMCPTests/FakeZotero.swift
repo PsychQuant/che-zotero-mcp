@@ -11,7 +11,8 @@ import XCTest
 /// leaves out what is in the trash unless the request asks for it, and it never tells a key without access to notes that
 /// there are any. An answer lists every field of the item's type, empty ones too, and a write of a field or a creator
 /// type that the item's type does not have gets 400, except that `author` becomes the first creator type of an item type
-/// that has no authors. It stores a text without the spaces around it.
+/// that has no authors. It stores a text without the spaces around it. When an item gets a related item, that one gets
+/// the relation too, and the same new version.
 final class FakeZotero: URLProtocol {
     struct Item {
         var version: Int
@@ -193,13 +194,33 @@ final class FakeZotero: URLProtocol {
             if let refusal = refusal(of: change, for: item.data["itemType"] as? String ?? "") {
                 return Answer(status: 400, body: Data(refusal.utf8))
             }
+            let old = relatedKeys(item.data["relations"])
             apply(change.mapValues { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? $0 }, to: key)
+            for related in relatedKeys(change["relations"]).subtracting(old) { relate(related, to: key) }
         case "DELETE":
             remove([key])
         default:
             return Answer(status: 405)
         }
         return Answer(status: 204)
+    }
+
+    /// The keys of the related items in this library.
+    private static func relatedKeys(_ relations: Any?) -> Set<String> {
+        let related = (relations as? [String: Any])?["dc:relation"]
+        let addresses = related as? [String] ?? (related as? String).map { [$0] } ?? []
+        return Set(addresses.filter { $0.hasPrefix(address("")) }.map { String($0.dropFirst(address("").count)) })
+    }
+
+    static func address(_ key: String) -> String { "http://zotero.org/users/\(userID)/items/\(key)" }
+
+    /// The other side of a new relation.
+    private static func relate(_ related: String, to key: String) {
+        guard let keys = items[related].map({ relatedKeys($0.data["relations"]) }) else { return }
+        items[related]?.version = libraryVersion
+        var relations = items[related]?.data["relations"] as? [String: Any] ?? [:]
+        relations["dc:relation"] = keys.union([key]).sorted().map(address)
+        items[related]?.data["relations"] = relations
     }
 
     private static func withEmptyFields(_ data: [String: Any]) -> [String: Any] {

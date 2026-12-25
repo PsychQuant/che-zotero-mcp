@@ -303,7 +303,7 @@ It cannot see these. Take care of them yourself:
 
 The kept item gets the tags, collections, attachments and notes of the duplicates, and every field, the creators, the related items and the lines of Extra that it does not have. Where it has another value, its own stays and the result lists the value of the duplicate, which is deleted after that.
 
-When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything and lists the values. To merge without them, name these fields in `drop_fields`.
+When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything. It does the same when a duplicate is in My Publications and the kept item is not, because My Publications is public. The error lists these values, and everything else that is lost when you name these fields in `drop_fields`: a named field is left out for every duplicate.
 
 ### Common issues
 

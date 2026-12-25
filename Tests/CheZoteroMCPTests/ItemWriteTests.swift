@@ -257,7 +257,7 @@ final class ItemWriteTests: XCTestCase {
         let text = try FileManager.default.contentsOfDirectory(at: sources, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
 
-        for name in ["addItemToCollection", "updateTags"] {
+        for name in ["addItemToCollection", "updateTags", "computeMerge"] {
             XCTAssertNil(text.range(of: "public [a-z ]*func \(name)\\b", options: .regularExpression), name)
         }
     }
