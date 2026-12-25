@@ -90,7 +90,7 @@ extension CheZoteroMCPServer {
 
         // Idempotency check: if DOI is provided, check if it already exists
         if let doi = doi, !doi.isEmpty {
-            if let existing = try? await api.searchItemByDOI(doi: doi, target: target) {
+            if let existing = try await api.searchItemByDOI(doi: doi, target: target) {
                 return CallTool.Result(
                     content: [.text("Skipped (duplicate): item with DOI \(doi) already exists [key: \(existing.key)]")],
                     isError: false

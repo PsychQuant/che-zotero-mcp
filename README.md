@@ -140,7 +140,7 @@ Earlier Swift versions always leave the shaders out.
 | Tool | Description |
 |------|-------------|
 | `zotero_create_collection` | Create a new collection (idempotent) |
-| `zotero_add_item_by_doi` | Add paper by DOI (auto-fills from OpenAlex, idempotent) |
+| `zotero_add_item_by_doi` | Add paper by DOI (auto-fills from OpenAlex, idempotent). The first check for a DOI after the server starts reads all items of the library |
 | `zotero_create_item` | Create item with explicit fields (idempotent if DOI provided) |
 | `zotero_add_to_collection` | Add existing item to a collection |
 | `zotero_delete_item` | Delete an item by key |
@@ -318,7 +318,7 @@ It cannot see these. Take care of them yourself:
 
 | Version | Changes |
 |---------|---------|
-| v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; writes start from the server's current data; `--version` |
+| v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; creating a collection or an item finds the one that exists already, and creates nothing when it cannot check; writes start from the server's current data; `--version` |
 | v1.17.1 | Author search UX: `academic_search_author` and `orcid_get_publications` now suggest creating a Zotero collection and batch-importing papers |
 | v1.17.0 | Embedded graph engine: 13 new tools for researcher network analysis — `graph_import_from_zotero`, `graph_query` (Cypher), shortest path, co-author stats, citation network, community detection. Binary persistence with custom format. 50 tools total. |
 | v1.16.0 | Reference resolution and CV import: `resolve_references` (reverse DOI lookup via CrossRef + OpenAlex + PubMed), `import_publications_to_zotero(source='references')` for one-call CV/bibliography import |

@@ -9,7 +9,10 @@ import XCTest
 /// and a write that does not carry the current version number gets 412. What the page does not say follows the server's
 /// source (https://github.com/zotero/dataserver): deleting an item deletes everything below it, a list of child items
 /// leaves out what is in the trash unless the request asks for it, and it never tells a key without access to notes that
-/// there are any.
+/// there are any. A quick search (`q`) looks at titles, creators and years, not at DOIs.
+///
+/// It also stands in for doi.org, which knows every DOI that starts with 10.1000/ and the short DOI 10/short-of-x. Other
+/// addresses get 501.
 final class FakeZotero: URLProtocol {
     struct Item {
         var version: Int
@@ -21,7 +24,7 @@ final class FakeZotero: URLProtocol {
         case status(Int)
         /// The connection ends without an answer, before or after the server did what was asked.
         case noAnswer(done: Bool)
-        /// The answer says that there is one more child item than it lists.
+        /// The answer says that there is one more object than it lists.
         case incompleteList
     }
 
@@ -36,16 +39,18 @@ final class FakeZotero: URLProtocol {
     private static let userID = 1
     private static let lock = NSLock()
     private static var items: [String: Item] = [:]
+    private static var collections: [String: Item] = [:]
     private static var libraryVersion = 100
     private static var writeLog: [String] = []
     private static var events: [Event] = []
     private static var notesAccess = true
     private static var readCount = (fromServer: 0, fromCacheAllowed: 0)
 
-    static func reset(_ data: [String: [String: Any]], keyCanReadNotes: Bool = true) {
+    static func reset(_ data: [String: [String: Any]], collections names: [String: [String: Any]] = [:], keyCanReadNotes: Bool = true) {
         lock.withLock {
             libraryVersion = 100
             items = data.mapValues { Item(version: 100, data: $0) }
+            collections = names.mapValues { Item(version: 100, data: $0) }
             writeLog = []
             events = []
             notesAccess = keyCanReadNotes
@@ -54,6 +59,8 @@ final class FakeZotero: URLProtocol {
     }
 
     static func item(_ key: String) -> Item? { lock.withLock { items[key] } }
+    static var allItems: [String: Item] { lock.withLock { items } }
+    static var allCollections: [String: Item] { lock.withLock { collections } }
     static var writes: [String] { lock.withLock { writeLog } }
     /// How many reads asked for an answer of the server only, and how many would have taken one from a cache.
     static var reads: (fromServer: Int, fromCacheAllowed: Int) { lock.withLock { readCount } }
@@ -86,10 +93,15 @@ final class FakeZotero: URLProtocol {
         lock.withLock { events.append(Event(request: request, remaining: occurrence, failure: failure)) }
     }
 
-    static func makeAPI() -> ZoteroWebAPI {
+    /// A session whose requests all come here.
+    static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeZotero.self]
-        return ZoteroWebAPI(apiKey: "test", userId: userID, baseURL: "https://\(host)", session: URLSession(configuration: configuration))
+        return URLSession(configuration: configuration)
+    }
+
+    static func makeAPI() -> ZoteroWebAPI {
+        ZoteroWebAPI(apiKey: "test", userId: userID, baseURL: "https://\(host)", session: makeSession())
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -115,7 +127,13 @@ final class FakeZotero: URLProtocol {
 
     /// Answers a request and lets the events that wait for it happen; nil is a connection that ended without an answer.
     private static func serve(_ request: URLRequest) -> Answer? {
-        guard let url = request.url, url.host == host else { return Answer(status: 501) }
+        guard let url = request.url else { return Answer(status: 501) }
+        if url.host == "doi.org", url.path.hasPrefix("/10.1000/") || url.path.hasPrefix("/10/short-of-") {
+            // Another name of a registered DOI: 10.1000/alias-of-x and the short DOI 10/short-of-x stand for 10.1000/x.
+            let doi = String(url.path.dropFirst()).replacingOccurrences(of: "alias-of-", with: "").replacingOccurrences(of: "10/short-of-", with: "10.1000/")
+            return json(["type": "article-journal", "title": "Title of \(doi)", "DOI": doi])
+        }
+        guard url.host == host else { return Answer(status: 501) }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let method = request.httpMethod ?? "GET"
         let parameters = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
@@ -143,6 +161,14 @@ final class FakeZotero: URLProtocol {
         var answer: Answer
         if url.path == "/keys/current", method == "GET" {
             answer = json(["userID": userID, "access": ["user": ["library": true, "files": true, "notes": notesAccess, "write": true]]])
+        } else if url.path == "\(library)/items", method == "GET" {
+            answer = list(items.filter { isFound($0.value, parameters) }, parameters)
+        } else if url.path == "\(library)/items", method == "POST" {
+            answer = create(in: &items, request)
+        } else if url.path == "\(library)/collections", method == "GET" {
+            answer = list(collections, parameters)
+        } else if url.path == "\(library)/collections", method == "POST" {
+            answer = create(in: &collections, request)
         } else if url.path == "\(library)/items", method == "DELETE" {
             answer = delete(parameters["itemKey"]?.components(separatedBy: ",") ?? [], request)
         } else if let path, path.hasSuffix("/children"), method == "GET" {
@@ -164,7 +190,7 @@ final class FakeZotero: URLProtocol {
 
     private static func single(_ key: String, _ method: String, _ request: URLRequest) -> Answer {
         guard let item = items[key] else { return Answer(status: 404) }
-        if method == "GET" { return json(["key": key, "version": item.version, "data": item.data]) }
+        if method == "GET" { return json(object(key, item)) }
 
         guard let sent = request.value(forHTTPHeaderField: "If-Unmodified-Since-Version") else { return Answer(status: 428) }
         guard Int(sent) == item.version else { return Answer(status: 412, body: Data("Item has been modified".utf8)) }
@@ -181,6 +207,10 @@ final class FakeZotero: URLProtocol {
         return Answer(status: 204)
     }
 
+    private static func object(_ key: String, _ item: Item) -> [String: Any] {
+        ["key": key, "version": item.version, "data": item.data]
+    }
+
     /// Several items in one request: all of them or none, with the version number of the library.
     private static func delete(_ keys: [String], _ request: URLRequest) -> Answer {
         guard (1...50).contains(keys.count) else { return Answer(status: 400) }
@@ -192,15 +222,36 @@ final class FakeZotero: URLProtocol {
 
     private static func list(childrenOf key: String, _ parameters: [String: String]) -> Answer {
         guard items[key] != nil else { return Answer(status: 404) }
-        let all = items.filter { _, item in
-            item.data["parentItem"] as? String == key
-                && (parameters["includeTrashed"] == "1" || item.data["deleted"] == nil)
-                && (notesAccess || item.data["itemType"] as? String != "note")
-        }.sorted { $0.key < $1.key }
+        return list(items.filter { $0.value.data["parentItem"] as? String == key && isFound($0.value, parameters) }, parameters)
+    }
+
+    /// One page of a list in the order of the keys, with the headers that tell how long the whole list is and which version it has.
+    private static func list(_ found: [String: Item], _ parameters: [String: String]) -> Answer {
+        let all = found.filter { $0.value.version > parameters["since"].flatMap(Int.init) ?? 0 }.sorted { $0.key < $1.key }
         let page = all.dropFirst(parameters["start"].flatMap(Int.init) ?? 0).prefix(min(parameters["limit"].flatMap(Int.init) ?? 25, 100))
-        var answer = json(page.map { ["key": $0.key, "version": $0.value.version, "data": $0.value.data] as [String: Any] })
+        var answer = json(page.map { object($0.key, $0.value) })
         answer.headers = ["Total-Results": "\(all.count)", "Last-Modified-Version": "\(libraryVersion)"]
         return answer
+    }
+
+    private static func isFound(_ item: Item, _ parameters: [String: String]) -> Bool {
+        let type = item.data["itemType"] as? String ?? ""
+        if parameters["includeTrashed"] != "1", item.data["deleted"] != nil { return false }
+        if !notesAccess, type == "note" { return false }
+        if let types = parameters["itemType"], types.hasPrefix("-"), types.dropFirst().components(separatedBy: " || ").contains(type) { return false }
+        guard let words = parameters["q"] else { return true }
+        return (item.data["title"] as? String ?? "").localizedCaseInsensitiveContains(words)
+    }
+
+    private static func create(in objects: inout [String: Item], _ request: URLRequest) -> Answer {
+        libraryVersion += 1
+        var created: [String: Any] = [:]
+        for (index, data) in (try! JSONSerialization.jsonObject(with: body(of: request)) as! [[String: Any]]).enumerated() {
+            let key = String(format: "NEW%05d", libraryVersion * 50 + index)
+            objects[key] = Item(version: libraryVersion, data: data)
+            created["\(index)"] = object(key, Item(version: libraryVersion, data: data))
+        }
+        return json(["successful": created, "success": [:], "unchanged": [:], "failed": [:]] as [String: Any])
     }
 
     private static func json(_ object: Any) -> Answer {
@@ -260,7 +311,8 @@ struct TestServer {
             embeddings: EmbeddingManager(storagePath: folder.appendingPathComponent("embeddings.sqlite").path),
             config: try ConfigManager(configDir: folder.path),
             graphEngine: GraphEngine(),
-            webAPI: FakeZotero.makeAPI()
+            webAPI: FakeZotero.makeAPI(),
+            otherSites: FakeZotero.makeSession()
         )
         try setProfiles([Self.settings(dataFolder: folder.path)])
     }
@@ -337,6 +389,7 @@ struct TestServer {
             CREATE TABLE groups (groupID INTEGER PRIMARY KEY, libraryID INT, name TEXT);
             INSERT INTO groups VALUES (77, 2, 'Lab');
             CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INT, libraryID INT, key TEXT, dateAdded TEXT, dateModified TEXT, synced INT DEFAULT 0);
+            CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY, dateDeleted TEXT);
             CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INT);
             CREATE TABLE itemNotes (itemID INTEGER PRIMARY KEY, parentItemID INT);
             CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT UNIQUE);

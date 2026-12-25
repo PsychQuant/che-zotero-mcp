@@ -12,6 +12,7 @@ public class CheZoteroMCPServer {
     let academic: AcademicSearchClient
     let orcid: OrcidClient
     let doiResolver: DOIResolver
+    let referenceResolver: ReferenceResolver
     let webAPI: ZoteroWebAPI?
     let config: ConfigManager
     let graphEngine: GraphEngine
@@ -32,16 +33,18 @@ public class CheZoteroMCPServer {
     }
 
     /// Tests pass parts that use a temporary folder and a fake Web API.
-    init(reader: ZoteroReader, zoteroProfiles: ZoteroProfiles, embeddings: EmbeddingManager, config: ConfigManager, graphEngine: GraphEngine, webAPI: ZoteroWebAPI?) async {
+    init(reader: ZoteroReader, zoteroProfiles: ZoteroProfiles, embeddings: EmbeddingManager, config: ConfigManager, graphEngine: GraphEngine, webAPI: ZoteroWebAPI?,
+         otherSites: URLSession? = nil) async {
         self.reader = reader
         self.zoteroProfiles = zoteroProfiles
         self.embeddings = embeddings
         self.config = config
         self.graphEngine = graphEngine
         self.webAPI = webAPI
-        academic = AcademicSearchClient()
+        academic = AcademicSearchClient(session: otherSites)
         orcid = OrcidClient()
-        doiResolver = DOIResolver(academic: academic)
+        doiResolver = DOIResolver(academic: academic, session: otherSites)
+        referenceResolver = ReferenceResolver(academic: academic, session: otherSites)
 
         tools = Self.defineTools(hasWebAPI: webAPI != nil)
 
@@ -423,7 +426,7 @@ public class CheZoteroMCPServer {
                         ]),
                         "skip_existing": .object([
                             "type": .string("boolean"),
-                            "description": .string("Skip items already in Zotero library by DOI (default: true)")
+                            "description": .string("Skip what the personal library on this computer has already, by DOI, or by title for references without a DOI (default: true). An item whose DOI the server has is skipped also with false")
                         ])
                     ]),
                     "required": .array([.string("source")])
@@ -633,7 +636,7 @@ public class CheZoteroMCPServer {
                 ),
                 Tool(
                     name: "zotero_add_item_by_doi",
-                    description: "[YOUR LIBRARY · WRITE] Add a paper to your Zotero library by DOI. Resolves metadata from external sources (OpenAlex → doi.org → Airiti) and creates a new item. Skips if DOI already exists (idempotent). Set group_id for group library.",
+                    description: "[YOUR LIBRARY · WRITE] Add a paper to your Zotero library by DOI. Resolves metadata from external sources (OpenAlex → doi.org → Airiti) and creates a new item. Skips if the library on the server already has an item with this DOI; the first check of a library reads all of its items, which takes a while when there are thousands. Set group_id for group library.",
                     inputSchema: .object([
                         "type": .string("object"),
                         "properties": .object([
@@ -661,7 +664,7 @@ public class CheZoteroMCPServer {
                 ),
                 Tool(
                     name: "zotero_create_item",
-                    description: "[YOUR LIBRARY · WRITE] Create a new item in your Zotero library with explicit fields (via Web API). For adding by DOI with auto-fill, use zotero_add_item_by_doi instead.",
+                    description: "[YOUR LIBRARY · WRITE] Create a new item in your Zotero library with explicit fields (via Web API). With a DOI, skips if the library on the server already has an item with it; the first check of a library reads all of its items, which takes a while when there are thousands. For adding by DOI with auto-fill, use zotero_add_item_by_doi instead.",
                     inputSchema: .object([
                         "type": .string("object"),
                         "properties": .object([

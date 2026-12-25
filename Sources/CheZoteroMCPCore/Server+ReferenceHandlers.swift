@@ -41,7 +41,7 @@ extension CheZoteroMCPServer {
         }
 
         // Resolve
-        let resolver = ReferenceResolver(academic: academic)
+        let resolver = referenceResolver
         let outputs = await resolver.resolve(references: inputs)
 
         // Format output grouped by status
@@ -154,7 +154,7 @@ extension CheZoteroMCPServer {
         }
 
         // Step 1: Resolve references to DOIs
-        let resolver = ReferenceResolver(academic: academic)
+        let resolver = referenceResolver
         let outputs = await resolver.resolve(references: inputs)
 
         // Categorize results
@@ -190,37 +190,11 @@ extension CheZoteroMCPServer {
         }
 
         // Step 2: Check existing DOIs in Zotero
-        var existingDOIs = Set<String>()
-        if skipExisting {
-            for ref in resolvedRefs {
-                if let _ = try? reader.searchByDOI(doi: ref.doi) {
-                    existingDOIs.insert(ref.doi.lowercased()
-                        .replacingOccurrences(of: "https://doi.org/", with: "")
-                        .replacingOccurrences(of: "http://doi.org/", with: ""))
-                }
-            }
-            // Also check unresolved items by title
-            for ref in unresolvedRefs {
-                if let title = ref.input.title {
-                    let items = try? reader.search(query: title, limit: 1)
-                    if let items = items, !items.isEmpty,
-                       items[0].title.lowercased() == title.lowercased() {
-                        existingDOIs.insert("title:\(title.lowercased())")
-                    }
-                }
-            }
-        }
-
-        let newResolved = resolvedRefs.filter { ref in
-            let normalized = ref.doi.lowercased()
-                .replacingOccurrences(of: "https://doi.org/", with: "")
-                .replacingOccurrences(of: "http://doi.org/", with: "")
-            return !existingDOIs.contains(normalized)
-        }
-        let newUnresolved = unresolvedRefs.filter { ref in
-            guard let title = ref.input.title else { return true }
-            return !existingDOIs.contains("title:\(title.lowercased())")
-        }
+        let existing = skipExisting
+            ? alreadyInZotero(dois: resolvedRefs.map(\.doi), titles: unresolvedRefs.compactMap(\.input.title))
+            : LocalDuplicates()
+        let newResolved = resolvedRefs.filter { !existing.contains(doi: $0.doi) }
+        let newUnresolved = unresolvedRefs.filter { !existing.contains(title: $0.input.title) }
 
         // Step 3: Build report
         var lines: [String] = []
@@ -233,9 +207,11 @@ extension CheZoteroMCPServer {
                 lines.append("Already in Zotero: \(existingCount) (will skip)")
             }
         }
+        if let warning = existing.warning { lines.append(warning) }
         lines.append("To import via DOI: \(newResolved.count)")
         lines.append("To import from metadata: \(newUnresolved.count)")
         lines.append("")
+        lines += existing.leftOut(withDOI: resolvedRefs.map { ($0.title, $0.doi) }, titles: unresolvedRefs.map(\.input.title))
 
         if dryRun {
             lines.insert("=== DRY RUN (preview only) ===", at: 0)
@@ -293,6 +269,7 @@ extension CheZoteroMCPServer {
         }
         let api = webAPI!
         let collectionKeys = collectionKey != nil ? [collectionKey!] : []
+        var doiImport = DOIImport(api: api, resolver: doiResolver, collectionKeys: collectionKeys, tags: tags)
 
         var importedDOI = 0
         var importedMeta = 0
@@ -303,12 +280,7 @@ extension CheZoteroMCPServer {
         // 4a: Import resolved items via DOI
         for ref in newResolved {
             do {
-                let result = try await api.addItemByDOI(
-                    doi: ref.doi,
-                    collectionKeys: collectionKeys,
-                    tags: tags,
-                    resolver: doiResolver
-                )
+                let result = try await doiImport.add(ref.doi)
                 if result.isDuplicate {
                     skippedDup += 1
                     importResults.append("⏭️ [DOI] \(result.summary)")
@@ -458,7 +430,7 @@ extension CheZoteroMCPServer {
         }
 
         // Step 1: Try ORCID cross-reference first, then resolve remainder
-        let resolver = ReferenceResolver(academic: academic)
+        let resolver = referenceResolver
 
         struct ResolvedRef {
             let index: Int
@@ -530,36 +502,11 @@ extension CheZoteroMCPServer {
         resolvedRefs.sort { $0.index < $1.index }
 
         // Step 2: Check existing in Zotero
-        var existingDOIs = Set<String>()
-        if skipExisting {
-            for ref in resolvedRefs {
-                if let _ = try? reader.searchByDOI(doi: ref.doi) {
-                    existingDOIs.insert(ref.doi.lowercased()
-                        .replacingOccurrences(of: "https://doi.org/", with: "")
-                        .replacingOccurrences(of: "http://doi.org/", with: ""))
-                }
-            }
-            for ref in unresolvedRefs {
-                if let title = ref.input.title {
-                    let items = try? reader.search(query: title, limit: 1)
-                    if let items = items, !items.isEmpty,
-                       items[0].title.lowercased() == title.lowercased() {
-                        existingDOIs.insert("title:\(title.lowercased())")
-                    }
-                }
-            }
-        }
-
-        let newResolved = resolvedRefs.filter { ref in
-            let normalized = ref.doi.lowercased()
-                .replacingOccurrences(of: "https://doi.org/", with: "")
-                .replacingOccurrences(of: "http://doi.org/", with: "")
-            return !existingDOIs.contains(normalized)
-        }
-        let newUnresolved = unresolvedRefs.filter { ref in
-            guard let title = ref.input.title else { return true }
-            return !existingDOIs.contains("title:\(title.lowercased())")
-        }
+        let existing = skipExisting
+            ? alreadyInZotero(dois: resolvedRefs.map(\.doi), titles: unresolvedRefs.compactMap(\.input.title))
+            : LocalDuplicates()
+        let newResolved = resolvedRefs.filter { !existing.contains(doi: $0.doi) }
+        let newUnresolved = unresolvedRefs.filter { !existing.contains(title: $0.input.title) }
 
         // Step 3: Build report
         var lines: [String] = []
@@ -579,9 +526,11 @@ extension CheZoteroMCPServer {
                 lines.append("Already in Zotero: \(existingCount) (will skip)")
             }
         }
+        if let warning = existing.warning { lines.append(warning) }
         lines.append("To import via DOI: \(newResolved.count)")
         lines.append("To import from metadata: \(newUnresolved.count)")
         lines.append("")
+        lines += existing.leftOut(withDOI: resolvedRefs.map { ($0.title, $0.doi) }, titles: unresolvedRefs.map(\.input.title))
 
         if dryRun {
             lines.insert("=== DRY RUN (CV Import: \(authorName)) ===", at: 0)
@@ -639,6 +588,7 @@ extension CheZoteroMCPServer {
         }
         let api = webAPI!
         let collectionKeys = collectionKey != nil ? [collectionKey!] : []
+        var doiImport = DOIImport(api: api, resolver: doiResolver, collectionKeys: collectionKeys, tags: tags)
 
         var importedDOI = 0
         var importedMeta = 0
@@ -648,12 +598,7 @@ extension CheZoteroMCPServer {
 
         for ref in newResolved {
             do {
-                let result = try await api.addItemByDOI(
-                    doi: ref.doi,
-                    collectionKeys: collectionKeys,
-                    tags: tags,
-                    resolver: doiResolver
-                )
+                let result = try await doiImport.add(ref.doi)
                 if result.isDuplicate {
                     skippedDup += 1
                     importResults.append("⏭️ [DOI] \(result.summary)")

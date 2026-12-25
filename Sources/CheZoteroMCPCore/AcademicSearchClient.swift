@@ -115,10 +115,15 @@ public class AcademicSearchClient {
     // Polite pool: adding mailto gets better rate limits
     private let mailto: String?
 
-    public init(mailto: String? = nil) {
+    public convenience init(mailto: String? = nil) {
+        self.init(mailto: mailto, session: nil)
+    }
+
+    /// Tests pass the session of a fake server.
+    init(mailto: String? = nil, session: URLSession?) {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
-        self.session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
         self.mailto = mailto
     }
 

@@ -66,11 +66,16 @@ public class DOIResolver {
     private let academic: AcademicSearchClient
     private let session: URLSession
 
-    public init(academic: AcademicSearchClient) {
+    public convenience init(academic: AcademicSearchClient) {
+        self.init(academic: academic, session: nil)
+    }
+
+    /// Tests pass the session of a fake server.
+    init(academic: AcademicSearchClient, session: URLSession?) {
         self.academic = academic
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
-        self.session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
     }
 
     /// Resolve a DOI to metadata using cascading fallback (credibility-first).
