@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-26
+
+### Added
+- `CheZoteroMCP --version` prints the version and ends, without starting the server (#3).
+- The release has the file `mlx.metallib` with the GPU code of MLX (#16). Put it in the same folder as `CheZoteroMCP`. Without it, `zotero_build_index` ends the whole server.
+
 ### Fixed
+- `zotero_add_to_collection` and a merge of duplicates start from what the server has now, not from the local database (#5). An older local copy could undo a change made elsewhere, such as a collection that was added on another computer. `zotero_normalize_titles` leaves a title alone when the server has another one. When an item changes on the server between reading and writing, nothing is overwritten and the error says so.
 - A clean clone builds again: `mlx-swift-lm` is pinned to 2.30.6 instead of following `main`, and `Package.resolved` is in the repository (#6). Building from source now needs Swift 6.2.3 or later.
   - The semantic search model is cached in the same place as in 1.17.2. If you built from source with an `mlx-swift-lm` newer than 2.30.6, the model may be downloaded once more.
   - In an existing clone, `git pull` replaces your own ignored `Package.resolved` with the one in the repository.
@@ -12,9 +19,10 @@
   - A merge is refused while Zotero has attachments or notes below a duplicate that it has not synced yet, because the next sync would delete them. Let Zotero sync, then quit it, then merge: Zotero locks its database while it is open.
   - The check looks in the data folder that Zotero uses, in every profile, not only in `~/Zotero`, and the merge stops when that folder is not certain (#21).
   - A merge is also refused while Zotero has changes to the item to keep that it has not synced yet, such as putting it in the trash (#21).
+  - A merge is also refused when the item to keep is in the trash or is also in `delete_keys`, and when there are more than 50 duplicates.
   - The kept item now gets everything that it lacks and a duplicate has, such as authors, `extra` and related items, and not only twelve of the fields (#10). Where both have a value, the kept item's stays and the result lists the other one.
   - When the kept item cannot have a field of a duplicate, for example because the item types differ, the merge stops before it writes anything and lists the values (#13). The new parameter `drop_fields` names the fields that may be lost, and the error lists everything that a merge with it loses.
-  - A merge no longer makes private content public without a question (#10). When one of the items, or an attachment, note, image or annotation below one, is in My Publications, or the server gives no clear answer about that, the merge stops before it writes anything and lists what it would write and move, and which duplicates in My Publications it would delete. The new parameter `allow_my_publications` merges after you agreed. Earlier versions filled up to twelve fields, such as the abstract, without saying so.
+  - A merge no longer makes private content public without a question (#10). When one of the items, or an attachment, note, image or annotation below one, is in My Publications, or the server gives no clear answer about that, the merge stops before it writes anything and lists what it would write and move, and which duplicates in My Publications it would delete. The new parameter `allow_my_publications` merges after you agreed. Earlier versions filled up to twelve fields, such as the abstract, and did not say that they became public.
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
   - Reads from the Zotero Web API no longer take an answer from a local cache.
 - Creating a collection or an item no longer misses one that exists already (#9).
@@ -28,6 +36,15 @@
   - An import of references or a CV names the references that it leaves out.
   - `skip_existing: false` still skips a DOI that the server has already.
   - The Swift library no longer has the public types `ZoteroAPICollection`, `ZoteroAPICollectionData` and `ParentCollection`, which nothing used any more.
+- Tools that change an item or a collection refuse a key that is not eight capital letters or digits (#5).
+- The `.mcpb` bundle for Claude Desktop starts the program from its own folder. Its manifest named that folder in a form that Claude Desktop does not replace.
+
+### Removed
+- The old program and the old `.mcpb` bundle in `mcpb/` are no longer in the repository. Both are files of the GitHub release.
+
+### Known issues
+- On a new installation, semantic search does not work yet: `zotero_build_index` stops with an error, because the default model has no weights in the format that the server loads (#35).
+- This version was not run on macOS 14 or 15.
 
 ## [1.17.2] - 2026-04-14
 

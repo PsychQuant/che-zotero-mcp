@@ -76,6 +76,8 @@ Inspired by [54yyyu/zotero-mcp](https://github.com/54yyyu/zotero-mcp) (Python), 
 
 ## Installation
 
+Download `CheZoteroMCP` and `mlx.metallib` from the [latest release](https://github.com/PsychQuant/che-zotero-mcp/releases/latest) into the same folder, for example `~/bin`. Semantic search needs the second file; on a new installation it does not work yet for another reason ([#35](https://github.com/PsychQuant/che-zotero-mcp/issues/35)).
+
 ### Claude Code CLI
 
 ```bash
@@ -308,7 +310,7 @@ When the kept item cannot have a field of a duplicate, for example the ISBN of a
 
 The merge also stops when something is in My Publications, which is public: one of the items, an attachment or a note below one, or an image or annotation in those, in the trash or not. It does the same when the server gives no clear answer about that. The error lists what is there, the values that would be written and what would be moved. Then either take what is listed out of My Publications, or merge with `allow_my_publications: true`. Agree to that only when others may see everything that the kept item has after the merge, what it had before included, and everything that is moved to it.
 
-The merge puts nothing into My Publications. A duplicate that is there is deleted, so it is not there any more, and the kept item does not take its place: put it there after the merge with `zotero_set_in_my_publications` if you want that.
+The merge puts nothing into My Publications. A duplicate that is there is deleted, so it is not there any more. When the kept item is not there either, it does not take that place: put it there after the merge with `zotero_set_in_my_publications` if you want that.
 
 ### Common issues
 
@@ -327,6 +329,7 @@ The merge puts nothing into My Publications. A duplicate that is there is delete
 
 | Version | Changes |
 |---------|---------|
+| v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; the kept item gets everything that it lacks, and the merge asks before content is lost (`drop_fields`) or can become public (`allow_my_publications`); creating a collection or an item finds the one that exists already, and creates nothing when it cannot check; writes start from the server's current data; `--version` |
 | v1.17.1 | Author search UX: `academic_search_author` and `orcid_get_publications` now suggest creating a Zotero collection and batch-importing papers |
 | v1.17.0 | Embedded graph engine: 13 new tools for researcher network analysis — `graph_import_from_zotero`, `graph_query` (Cypher), shortest path, co-author stats, citation network, community detection. Binary persistence with custom format. 50 tools total. |
 | v1.16.0 | Reference resolution and CV import: `resolve_references` (reverse DOI lookup via CrossRef + OpenAlex + PubMed), `import_publications_to_zotero(source='references')` for one-call CV/bibliography import |
