@@ -41,7 +41,7 @@ An attachment or a note is public only when the server says so of itself, not be
 
 - **GIVEN** a journal article in My Publications to keep, a duplicate that is there too with the language `en`, and a conference paper that is not there with an ISBN, a short title and the language `de`
 - **WHEN** they are merged
-- **THEN** the tool returns an error that lists the ISBN as a value that the kept item cannot have and the short title as one that would be public, and not the language `en`; with `drop_fields` for these two the kept item gets the language `en`
+- **THEN** the tool returns an error that lists the ISBN as a value that the kept item cannot have and the short title as one that would be public, and not the language `en`; with `drop_fields` for these two the kept item gets the language `en`; when the server refuses the write of the language to a public kept item, the error names `drop_fields` and does not propose to write a value into the kept item
 
 ## MODIFIED Requirements
 
@@ -202,6 +202,12 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 - **GIVEN** two duplicates with the languages `en` and `de`, the first one also with a line of `extra` and a related item that the kept item does not have, and a server that refuses the write to the kept item with status 400
 - **WHEN** they are merged
 - **THEN** the error lists both languages, the `extra` and the related item with the keys of the duplicates and names `drop_fields`, it does not say that the kept item has a value of its own, and nothing is deleted; when the write had only a tag, the error does not name `drop_fields`
+
+##### Example: tags and collections that are left out
+
+- **GIVEN** two duplicates with tags that the kept item does not have, the first one also with a tag and a collection that it has, another collection and a language
+- **WHEN** they are merged with `drop_fields` `tags` and `collections`
+- **THEN** the kept item has its own tags and collections and the language, and the result lists the tags and the collection that it did not get with the keys of the duplicates
 
 ##### Example: name that no duplicate has
 
