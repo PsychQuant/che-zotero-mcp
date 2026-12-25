@@ -58,46 +58,6 @@ public struct ZoteroAPITag: Codable {
     }
 }
 
-public struct ZoteroAPICollection: Codable {
-    public let key: String
-    public let version: Int
-    public let data: ZoteroAPICollectionData
-}
-
-public struct ZoteroAPICollectionData: Codable {
-    public let key: String
-    public let name: String
-    public let parentCollection: ParentCollection?
-    public let version: Int
-}
-
-// Zotero uses `false` for no parent or a string key for parent
-public enum ParentCollection: Codable {
-    case none
-    case key(String)
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let key = try? container.decode(String.self) {
-            self = .key(key)
-        } else if let val = try? container.decode(Bool.self), !val {
-            self = .none
-        } else {
-            self = .none
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .none:
-            try container.encode(false)
-        case .key(let key):
-            try container.encode(key)
-        }
-    }
-}
-
 // Write response envelope
 struct WriteResponse: Codable {
     let successful: [String: WriteResponseItem]?
@@ -187,6 +147,7 @@ public class ZoteroWebAPI {
     private let apiKey: String
     private let userId: Int
     private let session: URLSession
+    private let doiIndex = DOIIndex()
 
     /// Initialize with API key and auto-resolved userId.
     /// Use `ZoteroWebAPI.create(apiKey:)` for async initialization.
@@ -315,32 +276,16 @@ public class ZoteroWebAPI {
         return (key: key, version: version, isDuplicate: false)
     }
 
-    /// Find a collection by name and parent (for idempotency check).
-    private func findCollection(name: String, parentKey: String?, target: LibraryTarget = .user) async throws -> (key: String, version: Int)? {
-        let url = URL(string: "\(baseURL)\(libraryPath(for: target))/collections")!
-        var request = makeRequest(method: "GET", url: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let (data, response) = try await session.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else { return nil }
-
-        guard let collections = try? JSONDecoder().decode([ZoteroAPICollection].self, from: data) else {
-            return nil
-        }
-
-        let target = collections.first { c in
-            guard c.data.name == name else { return false }
-            switch (c.data.parentCollection, parentKey) {
-            case (.none, nil), (.none, .some("")): return true
-            case (.key(let k), .some(let pk)): return k == pk
-            default: return false
+    /// A collection with this name at this place. One in the trash does not count.
+    private func findCollection(name: String, parentKey: String?, target: LibraryTarget) async throws -> (key: String, version: Int)? {
+        let parentKey = parentKey == "" ? nil : parentKey
+        return try await whileNothingIsCreated(ifItFails: "collection \"\(name)\"") {
+            let collections = try await readAll("\(libraryPath(for: target))/collections", what: "the collections") { $0 }.entries
+            let found = collections.first {
+                $0.data["name"] as? String == name && $0.data["parentCollection"] as? String == parentKey && $0.data["deleted"] as? Bool != true
             }
+            return found.map { ($0.key, $0.version) }
         }
-
-        guard let found = target else { return nil }
-        return (key: found.key, version: found.version)
     }
 
     /// Delete a collection.
@@ -502,41 +447,67 @@ public class ZoteroWebAPI {
     /// All attachments and notes below an item, those in the trash too, with the version of the library they were read at.
     /// Throws when the answers do not add up to a complete list.
     func getChildren(itemKey: String, target: LibraryTarget = .user) async throws -> (items: [ZoteroServerItem], libraryVersion: Int) {
-        let path = try "\(libraryPath(for: target))/items/\(checked(itemKey))/children?includeTrashed=1&limit=100"
-        var items: [ZoteroServerItem] = []
+        let path = try "\(libraryPath(for: target))/items/\(checked(itemKey))/children"
+        let what = "the child items of \(itemKey)"
+        guard let (items, version) = try await readOnce(path, query: "includeTrashed=1", what: what, keep: { $0 }) else { throw ItemChanged(key: itemKey) }
+        for item in items {
+            guard item.data["parentItem"] as? String == itemKey else { throw ZoteroWebAPIError.networkError("Cannot parse \(what)") }
+            _ = try checked(item.key)
+        }
+        return (items, version)
+    }
+
+    // MARK: - Whole lists
+
+    /// Every page of a list, read again from the start when the library changes in the meantime. `keep` says what is needed of an entry.
+    private func readAll<Kept>(
+        _ path: String, query: String = "", what: String, keep: (ZoteroServerItem) -> Kept
+    ) async throws -> (entries: [Kept], libraryVersion: Int) {
+        for _ in 1...3 {
+            if let list = try await readOnce(path, query: query, what: what, keep: keep) { return list }
+        }
+        throw ZoteroWebAPIError.networkError("The library changed every time \(what) were read")
+    }
+
+    /// Every page of a list with the version of the library it was read at, or nil when the library changed between two pages:
+    /// an entry could then be on none of them. Throws when the pages do not add up to a complete list.
+    private func readOnce<Kept>(
+        _ path: String, query: String, what: String, keep: (ZoteroServerItem) -> Kept
+    ) async throws -> (entries: [Kept], libraryVersion: Int)? {
+        var entries: [Kept] = []
         var keys = Set<String>()
         var first: (total: Int, version: Int)?
         while true {
-            let (data, response) = try await session.data(for: makeRequest(method: "GET", url: URL(string: "\(baseURL)\(path)&start=\(items.count)")!))
+            let parameters = [query, "limit=100", "start=\(entries.count)"].filter { !$0.isEmpty }.joined(separator: "&")
+            let (data, response) = try await session.data(for: makeRequest(method: "GET", url: URL(string: "\(baseURL)\(path)?\(parameters)")!))
             guard let httpResponse = response as? HTTPURLResponse else {
                 throw ZoteroWebAPIError.networkError("Invalid response")
             }
             guard httpResponse.statusCode == 200 else {
-                throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read the child items of \(itemKey)")
+                throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read \(what)")
             }
             guard let total = httpResponse.value(forHTTPHeaderField: "Total-Results").flatMap({ Int($0) }),
                   let version = httpResponse.value(forHTTPHeaderField: "Last-Modified-Version").flatMap({ Int($0) }),
                   let page = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-                throw ZoteroWebAPIError.networkError("Cannot parse the child items of \(itemKey)")
-            }
-            for entry in page {
-                guard let key = entry["key"] as? String, let itemVersion = entry["version"] as? Int,
-                      let fields = entry["data"] as? [String: Any], fields["parentItem"] as? String == itemKey else {
-                    throw ZoteroWebAPIError.networkError("Cannot parse the child items of \(itemKey)")
-                }
-                guard keys.insert(try checked(key)).inserted else {
-                    throw ZoteroWebAPIError.networkError("The list of child items of \(itemKey) is not complete")
-                }
-                items.append(ZoteroServerItem(key: key, version: itemVersion, data: fields))
+                throw ZoteroWebAPIError.networkError("Cannot parse \(what)")
             }
             let (firstTotal, firstVersion) = first ?? (total, version)
-            guard version == firstVersion else { throw ItemChanged(key: itemKey) }
+            guard version == firstVersion else { return nil }
             first = (firstTotal, firstVersion)
-            if items.count < firstTotal, !page.isEmpty { continue }
-            guard total == firstTotal, items.count == total else {
-                throw ZoteroWebAPIError.networkError("The list of child items of \(itemKey) is not complete")
+            for entry in page {
+                guard let key = entry["key"] as? String, let entryVersion = entry["version"] as? Int, let fields = entry["data"] as? [String: Any] else {
+                    throw ZoteroWebAPIError.networkError("Cannot parse \(what)")
+                }
+                guard keys.insert(key).inserted else {
+                    throw ZoteroWebAPIError.networkError("The list of \(what) is not complete")
+                }
+                entries.append(keep(ZoteroServerItem(key: key, version: entryVersion, data: fields)))
             }
-            return (items, version)
+            if entries.count < firstTotal, !page.isEmpty { continue }
+            guard total == firstTotal, entries.count == total else {
+                throw ZoteroWebAPIError.networkError("The list of \(what) is not complete")
+            }
+            return (entries, version)
         }
     }
 
@@ -597,42 +568,37 @@ public class ZoteroWebAPI {
 
     // MARK: - Search (for idempotency)
 
-    /// Search items by DOI via Zotero Web API (for idempotency check).
+    /// An item with this DOI that is not in the trash. The server has no search for a DOI (its quick search looks at titles, creators
+    /// and years), so the first call reads all items of the library, and a later one only those that changed since then.
+    /// Throws when that is not possible: nil means that there is no such item, or that the text is not a DOI.
     public func searchItemByDOI(doi: String, target: LibraryTarget = .user) async throws -> (key: String, version: Int)? {
-        let cleanDOI = doi
-            .replacingOccurrences(of: "https://doi.org/", with: "")
-            .replacingOccurrences(of: "http://doi.org/", with: "")
-
-        guard !cleanDOI.isEmpty else { return nil }
-
-        var components = URLComponents(string: "\(baseURL)\(libraryPath(for: target))/items")!
-        components.queryItems = [
-            URLQueryItem(name: "itemType", value: "-attachment || note"),
-            URLQueryItem(name: "q", value: cleanDOI),
-            URLQueryItem(name: "qmode", value: "everything"),
-            URLQueryItem(name: "limit", value: "5"),
-        ]
-
-        var request = makeRequest(method: "GET", url: components.url!)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let (data, response) = try await session.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else { return nil }
-
-        guard let items = try? JSONDecoder().decode([ZoteroAPIItem].self, from: data) else {
+        let wanted = DOIIndex.normalized(doi)
+        guard !wanted.isEmpty else { return nil }
+        let path = "\(libraryPath(for: target))/items"
+        return try await whileNothingIsCreated(ifItFails: "an item with DOI \(doi)") {
+            let known = await doiIndex.version(of: path)
+            let changed = try await readAll(path, query: "itemType=-attachment%20%7C%7C%20note&since=\(known)", what: "the items") {
+                (key: $0.key, dois: DOIIndex.dois(of: $0))
+            }
+            await doiIndex.add(changed.entries, to: path, version: changed.libraryVersion)
+            for key in await doiIndex.keys(of: path, with: wanted) {
+                // The list of changes does not name an item that was deleted or put in the trash.
+                do {
+                    let item = try await getItem(itemKey: key, target: target)
+                    if item.data["deleted"] as? Bool != true, DOIIndex.dois(of: item).contains(wanted) { return (key, item.version) }
+                } catch ZoteroWebAPIError.httpError(404, _) {}
+            }
             return nil
         }
+    }
 
-        // Match by DOI field (the q search is broad, so verify exact match)
-        let match = items.first { item in
-            guard let itemDOI = item.data.DOI else { return false }
-            return itemDOI.lowercased() == cleanDOI.lowercased()
+    /// Runs the check for something that exists already. When it fails the caller creates nothing, and the error says so.
+    private func whileNothingIsCreated<Found>(ifItFails what: String, _ check: () async throws -> Found) async throws -> Found {
+        do {
+            return try await check()
+        } catch {
+            throw DuplicateCheckFailed(what: what, reason: error.localizedDescription)
         }
-
-        guard let found = match else { return nil }
-        return (key: found.key, version: found.version)
     }
 
     // MARK: - Convenience: Add by DOI
@@ -661,11 +627,15 @@ public class ZoteroWebAPI {
         target: LibraryTarget = .user
     ) async throws -> (key: String, summary: String, isDuplicate: Bool) {
         // Idempotency check: search by DOI in Zotero Web API
-        if let existing = try? await searchItemByDOI(doi: doi, target: target) {
+        if let existing = try await searchItemByDOI(doi: doi, target: target) {
             return (key: existing.key, summary: "DOI \(doi) already exists [key: \(existing.key)]", isDuplicate: true)
         }
 
         let metadata = try await resolver.resolve(doi: doi)
+        // A paper can have several DOIs, and the item gets the one that the registry names.
+        if DOIIndex.normalized(metadata.doi) != DOIIndex.normalized(doi), let existing = try await searchItemByDOI(doi: metadata.doi, target: target) {
+            return (key: existing.key, summary: "DOI \(doi) is registered as \(metadata.doi), which already exists [key: \(existing.key)]", isDuplicate: true)
+        }
         let itemData = metadata.toZoteroItemData(collectionKeys: collectionKeys, tags: tags)
         let result = try await createItem(itemData, target: target)
 
@@ -931,6 +901,57 @@ public enum ZoteroWebAPIError: Error, LocalizedError {
 struct ItemChanged: LocalizedError {
     let key: String
     var errorDescription: String? { "Version conflict — another client changed item \(key) in the meantime." }
+}
+
+/// Whether something exists already could not be found out, so it was not created.
+struct DuplicateCheckFailed: LocalizedError {
+    let what: String
+    let reason: String
+    var errorDescription: String? { "Could not check whether \(what) exists already, so nothing was created. Try again. (\(reason))" }
+}
+
+/// The DOIs of the items of each library, as of the version of the library they were read at.
+actor DOIIndex {
+    private var libraries: [String: (version: Int, dois: [String: Set<String>])] = [:]
+
+    func version(of library: String) -> Int { libraries[library]?.version ?? 0 }
+
+    /// Takes in what changed since the version of the index. Of two checks at the same time the one with the older version may come
+    /// last; the index then has all of its changes already.
+    func add(_ changed: [(key: String, dois: Set<String>)], to library: String, version: Int) {
+        guard version >= self.version(of: library) else { return }
+        var dois = libraries[library]?.dois ?? [:]
+        for item in changed { dois[item.key] = item.dois }
+        libraries[library] = (version, dois.filter { !$0.value.isEmpty })
+    }
+
+    func keys(of library: String, with doi: String) -> [String] {
+        (libraries[library]?.dois ?? [:]).filter { $0.value.contains(doi) }.keys.sorted()
+    }
+
+    static func dois(of item: ZoteroServerItem) -> Set<String> {
+        dois(field: item.data["DOI"] as? String, extra: item.data["extra"] as? String)
+    }
+
+    /// The DOI field, and the lines of `extra` that start with `DOI:`, which is where Zotero keeps the DOI of a type without the field.
+    static func dois(field: String?, extra: String?) -> Set<String> {
+        let lines = (extra ?? "").components(separatedBy: .newlines).filter { $0.lowercased().hasPrefix("doi:") }
+        return Set((lines + [field ?? ""]).map(normalized).filter { !$0.isEmpty })
+    }
+
+    /// A DOI in the form for comparing: without the address or label in front of it, without the percent signs that an address needs
+    /// for some characters, and in small letters, because DOIs do not distinguish capital ones. Empty for a text that is not a DOI:
+    /// two items with `n/a` in the field are not the same paper. A short DOI, such as `10/abcde`, is one.
+    static func normalized(_ doi: String) -> String {
+        var text = doi.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for prefix in ["doi:", "https://", "http://", "www.", "dx.", "doi.org/"] where text.hasPrefix(prefix) {
+            text = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+        }
+        text = text.removingPercentEncoding?.lowercased() ?? text
+        return text.hasPrefix("10.") || text.hasPrefix("10/") ? text : ""
+    }
+
+    static func normalizedTitle(_ title: String) -> String { title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 }
 
 // MARK: - MD5 Hash Helper

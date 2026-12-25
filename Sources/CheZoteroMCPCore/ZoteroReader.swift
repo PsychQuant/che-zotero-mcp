@@ -381,12 +381,49 @@ public class ZoteroReader {
         if case .group(let groupID) = target { sqlite3_bind_int64(stmt, 2, Int64(groupID)) }
 
         var keys: [String] = []
-        while true {
-            switch sqlite3_step(stmt) {
-            case SQLITE_ROW: keys.append(String(cString: sqlite3_column_text(stmt, 0)))
-            case SQLITE_DONE: return keys
-            default: throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        while try nextRow(stmt) { keys.append(String(cString: sqlite3_column_text(stmt, 0))) }
+        return keys
+    }
+
+    /// The DOIs and the titles, as `DOIIndex` compares them, of the items of the personal library that are not in the trash.
+    func doisAndTitles() throws -> (dois: Set<String>, titles: Set<String>) {
+        let sql = """
+            SELECT f.fieldName, v.value
+            FROM items i
+            JOIN itemData d ON d.itemID = i.itemID
+            JOIN fields f ON f.fieldID = d.fieldID
+            JOIN itemDataValues v ON v.valueID = d.valueID
+            WHERE f.fieldName IN ('DOI', 'extra', 'title')
+              AND i.itemTypeID NOT IN (\(Self.excludedTypeIDs.map(String.init).joined(separator: ",")))
+              AND i.libraryID IN (SELECT libraryID FROM libraries WHERE type = 'user')
+              AND i.itemID NOT IN (SELECT itemID FROM deletedItems)
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
+            throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var dois = Set<String>()
+        var titles = Set<String>()
+        while try nextRow(stmt) {
+            guard let field = sqlite3_column_text(stmt, 0), let text = sqlite3_column_text(stmt, 1) else { continue }
+            let value = String(cString: text)
+            switch String(cString: field) {
+            case "DOI": dois.formUnion(DOIIndex.dois(field: value, extra: nil))
+            case "extra": dois.formUnion(DOIIndex.dois(field: nil, extra: value))
+            default: titles.insert(DOIIndex.normalizedTitle(value))
             }
+        }
+        return (dois, titles.subtracting([""]))
+    }
+
+    /// Whether the query has another row. An error, such as a locked database, is not the end of the rows.
+    private func nextRow(_ stmt: OpaquePointer?) throws -> Bool {
+        switch sqlite3_step(stmt) {
+        case SQLITE_ROW: return true
+        case SQLITE_DONE: return false
+        default: throw ZoteroError.queryFailed(String(cString: sqlite3_errmsg(db)))
         }
     }
 

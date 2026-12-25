@@ -17,6 +17,17 @@
   - A merge no longer makes private values public. When the item to keep is in My Publications and a duplicate that is not there would give it a value of any field, a tag or a collection, the merge stops before it writes anything and lists the values (#10). Earlier versions filled up to twelve fields, such as the abstract, without saying so.
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
   - Reads from the Zotero Web API no longer take an answer from a local cache.
+- Creating a collection or an item no longer misses one that exists already (#9).
+  - `zotero_create_collection` reads all collections of the library, not only the first 25, and ignores those in the trash.
+  - The check for a DOI now looks at the DOIs of all items on the server. The quick search that it used does not cover DOIs, so it found almost nothing. The first check of a library after the server starts reads all of its items, 100 per request; later ones read only what changed.
+  - When a check fails, nothing is created and the error says so. It used to count as "there is none".
+  - `import_publications_to_zotero` says how many references it could not check in the local database, for example because Zotero locks it.
+  - An import no longer skips a paper because a copy of it is in the trash or in a group library. After a check has failed, it does not ask the server again for the other DOIs.
+  - An import skips a reference without a DOI when any item of the personal library on this computer has the same title. It used to compare only one search result.
+  - The check finds a DOI that is written with `doi:`, as an address of `doi.org`, `dx.doi.org` or `www.doi.org`, or with percent signs. A text that is not a DOI, such as `n/a`, is not compared.
+  - An import of references or a CV names the references that it leaves out.
+  - `skip_existing: false` still skips a DOI that the server has already.
+  - The Swift library no longer has the public types `ZoteroAPICollection`, `ZoteroAPICollectionData` and `ParentCollection`, which nothing used any more.
 
 ## [1.17.2] - 2026-04-14
 
