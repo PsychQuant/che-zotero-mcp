@@ -828,7 +828,7 @@ public class CheZoteroMCPServer {
                 ),
                 Tool(
                     name: "zotero_find_duplicates",
-                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives and gets the tags, collections, relations, lines of extra, attachments and notes of the duplicates, and every field and the creators that it lacks; delete_keys are removed. Where both have a value, the kept item's stays and the result lists the other. The merge stops and lists the values when keep_key cannot have a field of a duplicate, for example when the item types differ, or when a duplicate is in My Publications and keep_key is not. It also stops when keep_key is in My Publications, which is public, and a duplicate that is not public (not there, or in the trash) would give it a value. Always scan first and confirm with the user. Before the merge, let Zotero sync, then quit Zotero: the merge stops while Zotero is open, and when a duplicate has attachments or notes, or the item to keep has changes, that are not synced.",
+                    description: "[YOUR LIBRARY · WRITE] Detect and merge duplicate items. Two actions: (1) action='scan' — scan library/collection for duplicates, grouped by confidence: HIGH (same DOI), MEDIUM (similar title + author/year), LOW (near-identical title only). Returns groups with recommended item to keep. (2) action='merge' — merge specific duplicates: keep_key survives and gets the tags, collections, relations, lines of extra, attachments and notes of the duplicates, and every field and the creators that it lacks; delete_keys are removed. Where both have a value, the kept item's stays and the result lists the other. The merge stops and lists the values when keep_key cannot have a field of a duplicate, for example when the item types differ. It also stops, and lists what it would write and move, when one of the items, or an attachment or note below one, is in My Publications, which is public. Always scan first and confirm with the user. Before the merge, let Zotero sync, then quit Zotero: the merge stops while Zotero is open, and when a duplicate has attachments or notes, or the item to keep has changes, that are not synced.",
                     inputSchema: .object([
                         "type": .string("object"),
                         "properties": .object([
@@ -859,6 +859,10 @@ public class CheZoteroMCPServer {
                                 "type": .string("array"),
                                 "items": .object(["type": .string("string")]),
                                 "description": .string("For merge: names of fields whose values on the duplicates are not taken over and are lost (optional); tags and collections can be named too. Use it only for fields that a stopped merge listed, after the user agreed.")
+                            ]),
+                            "allow_my_publications": .object([
+                                "type": .string("boolean"),
+                                "description": .string("For merge: true merges although one of the items, or an attachment or note below one, is in My Publications, so that values, attachments and notes can become public (default: false). Use it only when a stopped merge listed them, after the user agreed.")
                             ])
                         ]),
                         "required": .array([.string("action")])

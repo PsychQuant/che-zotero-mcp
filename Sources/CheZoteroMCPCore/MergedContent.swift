@@ -72,9 +72,10 @@ struct MergedContent {
                     try addRelations(of: duplicate, to: kept, except: mergedKeys)
                 } else if field == "extra", let text = value.value as? String, let keptText = keptValue as? String, !Self.isEmpty(keptText) {
                     addLines(of: text, to: keptText, from: duplicate.key)
-                } else if let keptValue, !Self.isEmpty(keptValue) {
+                } else if field == "inPublications" || !Self.isEmpty(keptValue ?? NSNull()) {
+                    // A merge puts nothing into My Publications: that the kept item is not there is a value of its own.
                     different.append(value)
-                } else if field != "inPublications", keptValue != nil || duplicate.itemType == kept.itemType,
+                } else if keptValue != nil || duplicate.itemType == kept.itemType,
                           field != "creators" || Self.areCreators(value.value, of: creatorTypes) {
                     // The server lists every field of the item's type, empty ones too
                     write(value.value, for: value)
@@ -89,23 +90,6 @@ struct MergedContent {
     private mutating func write(_ newValue: Any, for given: Value) {
         changes[given.field] = newValue
         self.given.append(given)
-    }
-
-    /// Whether the kept item is in My Publications, or may be. It is not in the trash: a merge does not start then.
-    var isPublic: Bool { kept.isInPublications != false }
-
-    /// The values that the merge writes to a public item, of duplicates that are not known to be public. Others can find a tag with
-    /// the public search. They cannot see collections and relations, but the merge does not change a public item without a question.
-    var madePublic: [Value] {
-        guard isPublic else { return [] }
-        let published = Set(duplicates.filter(\.isCertainlyPublic).map(\.key))
-        return given.filter { !published.contains($0.itemKey) }
-    }
-
-    /// Whether one of these duplicates is in My Publications and in the trash, where nobody can see it.
-    var givesFromPublishedTrash: Bool {
-        let keys = Set(madePublic.map(\.itemKey))
-        return duplicates.contains { keys.contains($0.key) && $0.isInPublications == true && $0.isInTrash }
     }
 
     /// The fields that `changes` writes; tags and collections are none.

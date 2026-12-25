@@ -390,7 +390,16 @@ extension CheZoteroMCPServer {
             )
         }
 
-        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys, leavingOut: Set(dropFields)) { [zoteroProfiles] in
+        let allowPublications = params.arguments?["allow_my_publications"] ?? .null
+        guard allowPublications == .null || allowPublications.boolValue != nil else {
+            return CallTool.Result(
+                content: [.text("allow_my_publications must be true or false. Nothing was changed.")],
+                isError: true
+            )
+        }
+
+        let merge = DuplicateMerge(api: api, target: target, keepKey: keepKey, deleteKeys: deleteKeys, leavingOut: Set(dropFields),
+                                   publicationsAllowed: allowPublications.boolValue ?? false) { [zoteroProfiles] in
             // Not `reader`: it was opened when the server started, and it always reads ~/Zotero.
             try zoteroProfiles.databasePaths().map { try ZoteroReader(dbPath: $0) }
         }

@@ -106,8 +106,6 @@ public struct ZoteroServerItem {
         guard let answer = data["inPublications"] else { return false }
         return CFGetTypeID(answer as CFTypeRef) == CFBooleanGetTypeID() ? answer as? Bool : nil
     }
-    /// Whether it is certain that everybody can see the item. The public pages of My Publications show nothing that is in the trash.
-    var isCertainlyPublic: Bool { isInPublications == true && !isInTrash }
 
     /// Whether another answer has the same content, whatever its version number is.
     func hasSameContent(as other: ZoteroServerItem, except fields: Set<String> = []) -> Bool {

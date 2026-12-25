@@ -299,13 +299,14 @@ The server does not know what Zotero has not synced yet, and a merge could lose 
 It cannot see these. Take care of them yourself:
 
 - changes on another computer, or in another user account of this one, that are not synced yet
+- something that you put into My Publications in Zotero and that is not synced yet, or that another program puts there while the merge is running
 - a data folder or a profile that is only given with `-datadir` or `-profile` when Zotero is started
 
 The kept item gets the tags, collections, attachments and notes of the duplicates, and every field, the creators, the related items and the lines of Extra that it does not have. Where it has another value, its own stays and the result lists the value of the duplicate, which is deleted after that.
 
-When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything. It does the same when a duplicate is in My Publications and the kept item is not, because My Publications is public. The error lists these values, and everything else that is lost when you name these fields in `drop_fields`: a named field is left out for every duplicate.
+When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything. The error lists these values, and everything else that is lost when you name these fields in `drop_fields`: a named field is left out for every duplicate.
 
-The merge also stops when the kept item is in My Publications, which is public, and would get a value from a duplicate that is not public. A duplicate in the trash is not public, even when it is in My Publications. This counts for every field and the tags. It also counts for the collections and the related items, although others cannot see these. Take the kept item out of My Publications first, or name the fields in `drop_fields`.
+The merge also stops when something is in My Publications, which is public: one of the items, an attachment or a note below one, or an image or annotation in those, in the trash or not. It does the same when the server gives no clear answer about that. The error lists what is there, the values that would be written and what would be moved. Then either take what is listed out of My Publications, or, when you agree that this content can become public, merge with `allow_my_publications: true`. The merge itself puts nothing into My Publications and takes nothing out.
 
 ### Common issues
 

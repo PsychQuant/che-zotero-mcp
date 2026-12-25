@@ -17,7 +17,7 @@ final class MergeChildItemsTests: XCTestCase {
     private static let duplicate: [String: Any] = ["itemType": "journalArticle", "title": "A", "tags": [["tag": "dup"]], "collections": ["AAAA1111"]]
 
     private static func file(below parent: String, _ more: [String: Any] = [:]) -> [String: Any] {
-        ["itemType": "attachment", "linkMode": "imported_file", "filename": "paper.pdf", "parentItem": parent, "tags": []].merging(more) { $1 }
+        ["itemType": "attachment", "linkMode": "imported_file", "filename": "paper.pdf", "contentType": "application/pdf", "parentItem": parent, "tags": []].merging(more) { $1 }
     }
 
     private static func note(below parent: String, _ more: [String: Any] = [:]) -> [String: Any] {

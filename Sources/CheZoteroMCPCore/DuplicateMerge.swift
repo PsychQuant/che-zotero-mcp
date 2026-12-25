@@ -15,6 +15,8 @@ struct DuplicateMerge {
     let duplicateKeys: [String]
     /// Fields of the duplicates that the kept item must not get.
     let leavingOut: Set<String>
+    /// The caller knows that something is in My Publications, which is public, and wants the merge.
+    let publicationsAllowed: Bool
     /// Opens every database that the Zotero app on this computer uses.
     let localDatabases: () throws -> [ZoteroReader]
 
@@ -23,13 +25,14 @@ struct DuplicateMerge {
 
     /// - Parameter deleteKeys: A key that is listed twice counts once.
     init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String], leavingOut: Set<String> = [],
-         localDatabases: @escaping () throws -> [ZoteroReader]) {
+         publicationsAllowed: Bool = false, localDatabases: @escaping () throws -> [ZoteroReader]) {
         self.api = api
         self.target = target
         self.keepKey = keepKey
         var seen = Set<String>()
         duplicateKeys = deleteKeys.filter { seen.insert($0).inserted }
         self.leavingOut = leavingOut
+        self.publicationsAllowed = publicationsAllowed
         self.localDatabases = localDatabases
     }
 
@@ -94,14 +97,30 @@ struct DuplicateMerge {
         }
         let creatorTypes = duplicates.allSatisfy { $0.itemType == kept.itemType } ? nil : try await api.creatorTypes(of: kept.itemType)
         let content = try MergedContent(kept: kept, duplicates: duplicates, leavingOut: leavingOut, creatorTypes: creatorTypes)
-        try requireNothingToDecide(content, kept: kept, creatorTypes: creatorTypes)
         guard try await api.canReadNotes(target: target) else {
             throw Refusal("The API key has no access to notes, so notes of a duplicate would be deleted unseen. Allow it at https://www.zotero.org/settings/keys.")
         }
         try requireNothingUnsynced()
         var children: [ZoteroServerItem] = []
         for key in duplicateKeys { children += try await api.getChildren(itemKey: key, target: target).items }
+        let published = publicationsAllowed ? [] : try await inPublications([kept] + duplicates, children: children)
+        try requireNothingToDecide(content, kept: kept, children: children, published: published, creatorTypes: creatorTypes)
         return (kept, duplicates, children, content)
+    }
+
+    /// The items of the merge, and everything below them, that are in My Publications or that the server gives no clear answer about.
+    /// The trash makes no difference: an item keeps its place in My Publications there and has it again when it is taken out.
+    private func inPublications(_ items: [ZoteroServerItem], children: [ZoteroServerItem]) async throws -> [ZoteroServerItem] {
+        let below = try await api.getChildren(itemKey: keepKey, target: target).items + children
+        var all = items + below
+        for child in below {
+            do {
+                all += try await api.getChildren(itemKey: child.key, target: target).items
+            } catch ZoteroWebAPIError.httpError(400, _) where child.itemType == "attachment" {
+                // The answer for a file of a kind that can have no annotations
+            }
+        }
+        return all.filter { $0.isInPublications != false }
     }
 
     /// The server gives an item a new version when another item gets a relation to it, and it adds the relation there too.
@@ -111,46 +130,52 @@ struct DuplicateMerge {
         return now.version
     }
 
-    /// A value that the kept item cannot have is lost with its duplicate, and one that a public item gets can become public.
-    /// Both are for the caller to decide.
-    private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, creatorTypes: Set<String>?) throws {
-        let withoutPlace = content.withoutPlace, madePublic = content.madePublic
-        guard !(withoutPlace + madePublic).isEmpty else { return }
-        let fields = leavingOut.union((withoutPlace + madePublic).map(\.field)).sorted()
-        var lines: [String] = []
+    /// A value that the kept item cannot have is lost with its duplicate. When something is in My Publications, which is public,
+    /// what the merge writes and moves can become public. Both are for the caller to decide.
+    private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, children: [ZoteroServerItem],
+                                        published: [ZoteroServerItem], creatorTypes: Set<String>?) throws {
+        let withoutPlace = content.withoutPlace
+        guard !withoutPlace.isEmpty || !published.isEmpty else { return }
+        var lines: [String] = [], choices: [String] = [], others: [String] = []
         if !withoutPlace.isEmpty {
             lines.append("The item to keep, \(keepKey) (\(kept.itemType)), cannot have these values of the duplicates, so they would be lost:")
             lines += Self.list(withoutPlace)
-        }
-        if fields.contains("inPublications") {
-            lines.append("inPublications says that an item is in My Publications, which is public. A merge does not put the kept item there.")
-        }
-        if let creatorTypes, withoutPlace.contains(where: { $0.field == "creators" }) {
-            lines.append("An item of type \(kept.itemType) can have these creator types: \(creatorTypes.sorted().joined(separator: ", ")).")
-        }
-        if !madePublic.isEmpty {
-            let place = kept.isInPublications == true ? "is in My Publications, which is public" : "may be in My Publications, which is public: the answer of the server about it is not clear"
-            lines.append("The item to keep, \(keepKey), \(place). The merge would write these values of duplicates that are not public to it:")
-            lines += Self.list(madePublic)
-            if content.givesFromPublishedTrash {
-                lines.append("An item in the trash is not public, even when it is in My Publications.")
+            if let creatorTypes, withoutPlace.contains(where: { $0.field == "creators" }) {
+                lines.append("An item of type \(kept.itemType) can have these creator types: \(creatorTypes.sorted().joined(separator: ", ")).")
             }
-            if madePublic.contains(where: { ["collections", "relations"].contains($0.field) }) {
-                lines.append("Others cannot see the collections and the related items of a public item, but they can see its other fields and find it by its tags.")
+            let fields = leavingOut.union(withoutPlace.map(\.field)).sorted()
+            // Next to something public, such a note could publish the value.
+            let first = published.isEmpty && !publicationsAllowed ? ", or after you wrote them into a field that the kept item has, such as extra" : ""
+            choices += ["- Keep another one of the items.",
+                        "- When the user agrees to lose the values\(first), run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))]."]
+            let listed = Self.list(withoutPlace)
+            others = Self.list(try content.leavingOutAlso(fields).notTaken).filter { !listed.contains($0) }
+            if !others.isEmpty { others.insert("A merge with these drop_fields also does not take over these values of the duplicates, so they would be lost too:", at: 0) }
+        }
+        if !published.isEmpty {
+            lines.append("These are in My Publications, which is public, or the server gives no clear answer about that:")
+            lines += published.map(description)
+            if !content.given.isEmpty { lines += ["The merge would write these values of the duplicates to \(keepKey):"] + Self.list(content.given) }
+            if !children.isEmpty {
+                lines.append("The merge would move these attachments and notes to \(keepKey), with everything below them:")
+                lines += children.map { "- \($0.key) (\($0.itemType)) of \($0.data["parentItem"] as? String ?? "a duplicate")" }
             }
+            lines.append("What a merge writes or moves can become public then. It puts nothing into My Publications and takes nothing out.")
+            choices += ["- To keep everything private, take each of the listed items, attachments and notes out of My Publications (zotero_set_in_my_publications with in_publications: false), then run the same merge again.",
+                        "- When the user agrees that these values, attachments and notes can become public, run the same merge with allow_my_publications: true. Name a field that the user does not want there in drop_fields too; its values are lost."]
         }
-        lines.append("Ask the user what to do:")
-        if !withoutPlace.isEmpty { lines.append("- Keep another one of the items.") }
-        if !madePublic.isEmpty {
-            lines.append("- To keep these values without publishing any, take \(keepKey) out of My Publications (zotero_set_in_my_publications with in_publications: false) and run the same merge again.")
+        throw Refusal((lines + ["Ask the user what to do:"] + choices + others).joined(separator: "\n"))
+    }
+
+    /// What the caller needs to find an item, attachment or note.
+    private func description(of item: ZoteroServerItem) -> String {
+        let place: String
+        switch item.key {
+        case keepKey: place = "the item to keep"
+        case let key where duplicateKeys.contains(key): place = "a duplicate"
+        default: place = "below \(item.data["parentItem"] as? String ?? "one of the items")"
         }
-        // On a public item, such a note would publish the value.
-        let first = content.isPublic ? "" : ", or after you wrote them into a field that the kept item has, such as extra"
-        lines.append("- When the user agrees to lose the values\(first), run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
-        let listed = Self.list(withoutPlace + madePublic)
-        let others = Self.list(try content.leavingOutAlso(fields).notTaken).filter { !listed.contains($0) }
-        if !others.isEmpty { lines += ["That merge also does not take over these values of the duplicates, so they would be lost too:"] + others }
-        throw Refusal(lines.joined(separator: "\n"))
+        return "- \(item.key) (\(item.itemType)), \(place)\(item.isInTrash ? ", in the trash" : "")\(item.isInPublications == nil ? ", no clear answer" : "")"
     }
 
     /// Reads an item for a merge. A merge carries over tags, collections, fields and child items, so an attachment, note
@@ -232,7 +257,7 @@ struct DuplicateMerge {
         guard !fields.isEmpty else { return [] }
         return ["The merge tried to write these fields of \(keepKey): \(fields.joined(separator: ", ")). With all of them in drop_fields, it would lose these values of the duplicates:"]
             + Self.list(try content.leavingOutAlso(fields).notTaken)
-            + ["When the server does not accept the value of one field for this type of item, \(content.isPublic ? "" : "write what you want to keep into \(keepKey) first, or ")add only that field to drop_fields: then this field of every duplicate is left out and lost."]
+            + ["When the server does not accept the value of one field for this type of item, \(publicationsAllowed ? "" : "write what you want to keep into \(keepKey) first, or ")add only that field to drop_fields: then this field of every duplicate is left out and lost."]
     }
 
     /// The values of the duplicates that the kept item does not get.
