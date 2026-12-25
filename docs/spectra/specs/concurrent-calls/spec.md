@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change 'idd-35-fix2'. Update Purpose after archive.
+What happens when a client calls several tools at the same time.
 
 ## Requirements
 
