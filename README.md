@@ -140,7 +140,7 @@ Earlier Swift versions always leave the shaders out.
 | Tool | Description |
 |------|-------------|
 | `zotero_create_collection` | Create a new collection (idempotent) |
-| `zotero_add_item_by_doi` | Add paper by DOI (auto-fills from OpenAlex, idempotent) |
+| `zotero_add_item_by_doi` | Add paper by DOI (auto-fills from OpenAlex, idempotent). The first check for a DOI after the server starts reads all items of the library |
 | `zotero_create_item` | Create item with explicit fields (idempotent if DOI provided) |
 | `zotero_add_to_collection` | Add existing item to a collection |
 | `zotero_delete_item` | Delete an item by key |

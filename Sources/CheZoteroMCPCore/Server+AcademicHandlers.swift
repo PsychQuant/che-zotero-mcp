@@ -273,31 +273,17 @@ extension CheZoteroMCPServer {
         }
 
         // Step 2: Check which DOIs already exist in Zotero
-        var existingDOIs = Set<String>()
-        if skipExisting {
-            for doi in dois {
-                if let _ = try? reader.searchByDOI(doi: doi) {
-                    existingDOIs.insert(doi.lowercased()
-                        .replacingOccurrences(of: "https://doi.org/", with: "")
-                        .replacingOccurrences(of: "http://doi.org/", with: ""))
-                }
-            }
-        }
-
-        let newDOIs = dois.filter { doi in
-            let normalized = doi.lowercased()
-                .replacingOccurrences(of: "https://doi.org/", with: "")
-                .replacingOccurrences(of: "http://doi.org/", with: "")
-            return !existingDOIs.contains(normalized)
-        }
+        let existing = skipExisting ? alreadyInZotero(dois: dois) : LocalDuplicates()
+        let newDOIs = dois.filter { !existing.contains(doi: $0) }
 
         // Step 3: Build report
         var lines: [String] = []
         lines.append("Source: \(sourceDescription)")
         lines.append("Total DOIs: \(dois.count)")
         if skipExisting {
-            lines.append("Already in Zotero: \(existingDOIs.count) (will skip)")
+            lines.append("Already in Zotero: \(dois.count - newDOIs.count) (will skip)")
         }
+        if let warning = existing.warning { lines.append(warning) }
         lines.append("To import: \(newDOIs.count)")
         lines.append("")
 
@@ -305,15 +291,10 @@ extension CheZoteroMCPServer {
             // Dry run: just list what would be imported
             lines.insert("=== DRY RUN (preview only) ===", at: 0)
 
-            if !existingDOIs.isEmpty {
+            if newDOIs.count < dois.count {
                 lines.append("--- Already in Zotero (skipping) ---")
-                for doi in dois {
-                    let normalized = doi.lowercased()
-                        .replacingOccurrences(of: "https://doi.org/", with: "")
-                        .replacingOccurrences(of: "http://doi.org/", with: "")
-                    if existingDOIs.contains(normalized) {
-                        lines.append("  ✓ \(doi)")
-                    }
+                for doi in dois where existing.contains(doi: doi) {
+                    lines.append("  ✓ \(doi)")
                 }
                 lines.append("")
             }
@@ -358,15 +339,11 @@ extension CheZoteroMCPServer {
         var failed = 0
         var results: [(doi: String, status: String)] = []
         let collectionKeys = collectionKey != nil ? [collectionKey!] : []
+        var doiImport = DOIImport(api: api, resolver: doiResolver, collectionKeys: collectionKeys, tags: tags)
 
         for doi in newDOIs {
             do {
-                let result = try await api.addItemByDOI(
-                    doi: doi,
-                    collectionKeys: collectionKeys,
-                    tags: tags,
-                    resolver: doiResolver
-                )
+                let result = try await doiImport.add(doi)
                 if result.isDuplicate {
                     skippedDup += 1
                     results.append((doi: doi, status: "⏭️ \(result.summary)"))
@@ -385,7 +362,7 @@ extension CheZoteroMCPServer {
             lines.append(r.status)
         }
         lines.append("")
-        lines.append("Imported: \(imported), Failed: \(failed), Skipped (local): \(existingDOIs.count), Skipped (API dedup): \(skippedDup)")
+        lines.append("Imported: \(imported), Failed: \(failed), Skipped (local): \(dois.count - newDOIs.count), Skipped (API dedup): \(skippedDup)")
         if imported > 0 {
             lines.append("Note: Zotero desktop will sync on next cycle to reflect changes locally.")
         }
