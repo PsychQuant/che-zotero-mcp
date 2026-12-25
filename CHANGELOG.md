@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-25
+
+### Added
+- `CheZoteroMCP --version` prints the version and ends, without starting the server (#3).
+
 ### Fixed
+- `zotero_add_to_collection` and a merge of duplicates start from what the server has now, not from the local database (#5). An older local copy could undo a change made elsewhere, such as a collection that was added on another computer. `zotero_normalize_titles` leaves a title alone when the server has another one. When an item changes on the server between reading and writing, nothing is overwritten and the error says so.
 - A clean clone builds again: `mlx-swift-lm` is pinned to 2.30.6 instead of following `main`, and `Package.resolved` is in the repository (#6). Building from source now needs Swift 6.2.3 or later.
   - The semantic search model is cached in the same place as in 1.17.2. If you built from source with an `mlx-swift-lm` newer than 2.30.6, the model may be downloaded once more.
   - In an existing clone, `git pull` replaces your own ignored `Package.resolved` with the one in the repository.
