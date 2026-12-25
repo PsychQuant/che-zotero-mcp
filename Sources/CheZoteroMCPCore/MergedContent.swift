@@ -24,6 +24,8 @@ struct MergedContent {
 
     /// The new values of the kept item, each one complete. Empty when it has everything already.
     private(set) var changes: [String: Any] = [:]
+    /// What `changes` takes from each duplicate: every field of it, but not the tags and collections.
+    private(set) var given: [Value] = []
     private(set) var addedTags: [String] = []
     private(set) var addedCollections: [String] = []
     /// The kept item has a value of its own, which stays.
@@ -80,12 +82,26 @@ struct MergedContent {
                 } else if field != "inPublications", keptValue != nil || duplicate.itemType == kept.itemType,
                           field != "creators" || Self.areCreators(value.value, of: creatorTypes) {
                     // The server lists every field of the item's type, empty ones too
-                    changes[field] = value.value
+                    write(value.value, for: value)
                 } else {
                     withoutPlace.append(value)
                 }
             }
         }
+    }
+
+    /// The only place that changes a field of the kept item, so that `given` has all of them.
+    private mutating func write(_ newValue: Any, for given: Value) {
+        changes[given.field] = newValue
+        self.given.append(given)
+    }
+
+    /// The values that anybody could read after the write: the kept item is in My Publications, or may be, and the duplicate is
+    /// not known to be there. The public pages show no tags and collections, so these are not in `given`.
+    var madePublic: [Value] {
+        guard kept.isInPublications != false else { return [] }
+        let published = Set(duplicates.filter { $0.isInPublications == true }.map(\.key))
+        return given.filter { !published.contains($0.itemKey) }
     }
 
     /// The fields that `changes` writes; tags and collections are none.
@@ -133,7 +149,9 @@ struct MergedContent {
         let conflicts = missing.filter { Self.label($0).map(keptLabels.contains) ?? false }
         let added = missing.filter { !(Self.label($0).map(keptLabels.contains) ?? false) }
 
-        if !added.isEmpty { changes["extra"] = ([keptText] + added).joined(separator: "\n") }
+        if !added.isEmpty {
+            write(([keptText] + added).joined(separator: "\n"), for: Value(itemKey: itemKey, field: "extra", value: added.joined(separator: "\n")))
+        }
         if !conflicts.isEmpty { different.append(Value(itemKey: itemKey, field: "extra", value: conflicts.joined(separator: "\n"))) }
     }
 
@@ -148,13 +166,17 @@ struct MergedContent {
     private mutating func addRelations(of duplicate: ZoteroServerItem, to kept: ZoteroServerItem, except mergedKeys: [String]) throws {
         let old = try (changes["relations"] as? [String: [String]]) ?? kept.relations()
         var new = old
+        var added: [String: [String]] = [:]
         for (kind, addresses) in try duplicate.relations() {
             let missing = addresses.filter { address in
                 !(old[kind] ?? []).contains(address) && !mergedKeys.contains { Self.isAddress(address, of: $0) }
             }
-            if !missing.isEmpty { new[kind, default: []] += missing }
+            if !missing.isEmpty {
+                new[kind, default: []] += missing
+                added[kind] = missing
+            }
         }
-        if new != old { changes["relations"] = new }
+        if !added.isEmpty { write(new, for: Value(itemKey: duplicate.key, field: "relations", value: added)) }
     }
 
     private static func isAddress(_ address: String, of itemKey: String) -> Bool { address.hasSuffix("/items/\(itemKey)") }

@@ -94,7 +94,7 @@ struct DuplicateMerge {
         }
         let creatorTypes = duplicates.allSatisfy { $0.itemType == kept.itemType } ? nil : try await api.creatorTypes(of: kept.itemType)
         let content = try MergedContent(kept: kept, duplicates: duplicates, leavingOut: leavingOut, creatorTypes: creatorTypes)
-        try requirePlaceForEverything(content, kept: kept, creatorTypes: creatorTypes)
+        try requireNothingToDecide(content, kept: kept, creatorTypes: creatorTypes)
         guard try await api.canReadNotes(target: target) else {
             throw Refusal("The API key has no access to notes, so notes of a duplicate would be deleted unseen. Allow it at https://www.zotero.org/settings/keys.")
         }
@@ -111,20 +111,37 @@ struct DuplicateMerge {
         return now.version
     }
 
-    /// A value that the kept item cannot have is lost with its duplicate, so that is for the caller to decide.
-    private func requirePlaceForEverything(_ content: MergedContent, kept: ZoteroServerItem, creatorTypes: Set<String>?) throws {
-        guard !content.withoutPlace.isEmpty else { return }
-        let fields = leavingOut.union(content.withoutPlace.map(\.field)).sorted()
-        var lines = ["The item to keep, \(keepKey) (\(kept.itemType)), cannot have these values of the duplicates, so they would be lost:"]
-        lines += Self.list(content.withoutPlace)
+    /// A value that the kept item cannot have is lost with its duplicate, and one that a public item gets can be read by anybody.
+    /// Both are for the caller to decide.
+    private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, creatorTypes: Set<String>?) throws {
+        let withoutPlace = content.withoutPlace, madePublic = content.madePublic
+        guard !(withoutPlace + madePublic).isEmpty else { return }
+        let fields = leavingOut.union((withoutPlace + madePublic).map(\.field)).sorted()
+        var lines: [String] = []
+        if !withoutPlace.isEmpty {
+            lines.append("The item to keep, \(keepKey) (\(kept.itemType)), cannot have these values of the duplicates, so they would be lost:")
+            lines += Self.list(withoutPlace)
+        }
         if fields.contains("inPublications") {
             lines.append("inPublications says that an item is in My Publications, which is public. A merge does not put the kept item there.")
         }
-        if let creatorTypes, content.withoutPlace.contains(where: { $0.field == "creators" }) {
+        if let creatorTypes, withoutPlace.contains(where: { $0.field == "creators" }) {
             lines.append("An item of type \(kept.itemType) can have these creator types: \(creatorTypes.sorted().joined(separator: ", ")).")
         }
-        lines.append("Keep another one of the items. Or, when the user agrees to lose the values, or after you wrote them into a field that the kept item has, such as extra, run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
-        let listed = Self.list(content.withoutPlace)
+        if !madePublic.isEmpty {
+            let place = kept.isInPublications == true ? "is in My Publications, which is public" : "may be in My Publications, which is public: the answer of the server about it is not clear"
+            lines.append("The item to keep, \(keepKey), \(place). The merge would write these values of duplicates that are not there to it, and everybody could read them:")
+            lines += Self.list(madePublic)
+        }
+        lines.append("Ask the user what to do:")
+        if !withoutPlace.isEmpty { lines.append("- Keep another one of the items.") }
+        if !madePublic.isEmpty {
+            lines.append("- To keep these values, but not in public, take \(keepKey) out of My Publications (zotero_set_in_my_publications with in_publications: false) and run the same merge again.")
+        }
+        // On a public item, such a note would publish the value.
+        let first = kept.isInPublications == false ? ", or after you wrote them into a field that the kept item has, such as extra" : ""
+        lines.append("- When the user agrees to lose the values\(first), run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
+        let listed = Self.list(withoutPlace + madePublic)
         let others = Self.list(try content.leavingOutAlso(fields).notTaken).filter { !listed.contains($0) }
         if !others.isEmpty { lines += ["That merge also does not take over these values of the duplicates, so they would be lost too:"] + others }
         throw Refusal(lines.joined(separator: "\n"))

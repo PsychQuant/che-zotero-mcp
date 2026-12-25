@@ -136,6 +136,12 @@ public struct ZoteroServerItem {
     public var itemType: String { data["itemType"] as? String ?? "" }
     public var title: String? { data["title"] as? String }
     var isInTrash: Bool { (data["deleted"] as? Int ?? 0) != 0 }
+    /// Whether the item is in My Publications, which is public. The server names it only for an item that is there; nil when it
+    /// gives another answer than true or false.
+    var isInPublications: Bool? {
+        guard let answer = data["inPublications"] else { return false }
+        return answer as? Bool
+    }
 
     /// Whether another answer has the same content, whatever its version number is.
     func hasSameContent(as other: ZoteroServerItem, except fields: Set<String> = []) -> Bool {

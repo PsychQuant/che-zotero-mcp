@@ -70,6 +70,9 @@ final class FakeZotero: URLProtocol {
         }
     }
 
+    /// The fields that an item of this type has, without the creators and what every item can have.
+    static func fields(of itemType: String) -> Set<String> { types[itemType]?.fields ?? [] }
+
     static func item(_ key: String) -> Item? { lock.withLock { items[key] } }
     static var writes: [String] { lock.withLock { writeLog } }
     /// How many reads asked for an answer of the server only, and how many would have taken one from a cache.

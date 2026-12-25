@@ -305,6 +305,8 @@ The kept item gets the tags, collections, attachments and notes of the duplicate
 
 When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything. It does the same when a duplicate is in My Publications and the kept item is not, because My Publications is public. The error lists these values, and everything else that is lost when you name these fields in `drop_fields`: a named field is left out for every duplicate.
 
+The merge also stops when the kept item is in My Publications and would get a value from a duplicate that is not, because everybody could read it then. This counts for every field except tags and collections, which Zotero does not show there. Take the kept item out of My Publications first, or name the fields in `drop_fields`.
+
 ### Common issues
 
 - **`database is locked`** — Zotero desktop is actively writing to SQLite (e.g., syncing, importing). Wait for sync to complete, or briefly close Zotero.
