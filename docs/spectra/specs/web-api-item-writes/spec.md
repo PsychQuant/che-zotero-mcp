@@ -73,7 +73,7 @@ The merge action of `zotero_find_duplicates` SHALL read the kept item and every 
 #### Scenario: The local database is behind
 
 - **WHEN** the kept item or a duplicate has tags, collections or a value of a field on the server that the local database does not have
-- **THEN** the kept item has all these tags and collections afterwards, and each field that its item type has holds the kept item's value or, when that was empty, the value of the first duplicate that has one; `extra`, the relations and `inPublications` follow the requirement "A merge loses no content without a word"
+- **THEN** the kept item has all these tags and collections afterwards, and each field that its item type has holds the kept item's value or, when that was empty, the value of the first duplicate that has one; `extra`, the relations, `inPublications` and the fields that `drop_fields` names follow the requirement "A merge loses no content without a word"
 
 ##### Example: unsynced content of both items is kept
 
@@ -291,7 +291,7 @@ The merge action of `zotero_find_duplicates` SHALL read every attachment and not
 ---
 ### Requirement: A merge that cannot finish deletes nothing
 
-The merge SHALL write in this order: the kept item, each child item, the deletion of all duplicates in one request. When a step fails, or the server gives no answer, the merge SHALL stop and SHALL NOT start another write. It SHALL return an error that names the step and the cause, what was written to the kept item, the child items that were moved and those that are not confirmed as moved. The error SHALL say that nothing was deleted, except when the deletion itself got no clear answer: then it SHALL say that it is not known whether the duplicates were deleted. A clear answer is a refusal with a status from 400 to 499. The error SHALL say that the same merge can be run again when the cause is gone or, after a deletion without a clear answer, that the merge is complete when the duplicates are gone and has to be run again when they are still there. A merge that stops before it sent any write SHALL return an error that says that nothing was changed.
+The merge SHALL write in this order: the kept item, each child item, the deletion of all duplicates in one request. The server gives an item a new version number when another item gets a relation to it. So when the merge writes a relation to a child item, it SHALL read that child item again before it moves it, and SHALL stop when anything but its relations is different from the first read. When a step fails, or the server gives no answer, the merge SHALL stop and SHALL NOT start another write. It SHALL return an error that names the step and the cause, what was written to the kept item, the child items that were moved and those that are not confirmed as moved. The error SHALL say that nothing was deleted, except when the deletion itself got no clear answer: then it SHALL say that it is not known whether the duplicates were deleted. A clear answer is a refusal with a status from 400 to 499. The error SHALL say that the same merge can be run again when the cause is gone or, after a deletion without a clear answer, that the merge is complete when the duplicates are gone and has to be run again when they are still there. A merge that stops before it sent any write SHALL return an error that says that nothing was changed.
 
 #### Scenario: A step of a merge fails
 
@@ -355,7 +355,7 @@ The merge SHALL write in this order: the kept item, each child item, the deletio
 ---
 ### Requirement: A change during a merge stops the deletion
 
-After the last move and before the deletion, the merge SHALL read the child items of every duplicate, every duplicate and the kept item again. It SHALL delete only when no duplicate has a child item, every duplicate has the content that the merge read first, and the kept item is not in the trash and has everything that the merge carries over. Having it means that, compared with the kept item as it is then, no duplicate has a value that the merge would still add or that has no place, nor another value that the merge did not find at its first read; a value that another client replaced is lost in the same way as one that it removed. Spaces around a text are not a difference, because the server does not store them. The deletion SHALL carry the version number that the library had at the first of these reads, so that the server refuses it when anything in the library changed since then.
+After the last move and before the deletion, the merge SHALL read the child items of every duplicate, every duplicate and the kept item again. It SHALL delete only when no duplicate has a child item, every duplicate has the content that the merge read first, and the kept item is not in the trash and has everything that the merge carries over. Having it means that, compared with the kept item as it is then, no duplicate has a value that the merge would still add or that has no place, nor another value, or one of a field that `drop_fields` names, that the merge did not find to be lost at its first read; a value that another client replaced is lost in the same way as one that it removed. Spaces around a text are not a difference, because the server does not store them. The deletion SHALL carry the version number that the library had at the first of these reads, so that the server refuses it when anything in the library changed since then.
 
 #### Scenario: The library changes during a merge
 
@@ -528,13 +528,14 @@ The merge action of `zotero_find_duplicates` SHALL look at everything that the s
 - The kept item gets it when the kept item has nothing there: every field, the creators and the relations. Of several duplicates, the first one that has a value gives it.
 - The kept item has the same value already.
 - The kept item has another value. That one stays, and the result SHALL list the whole value of the duplicate with its key. Lines of a value, of the title and of a tag after the first SHALL be indented, so that the content of an item does not look like a line of the report.
-- The kept item cannot have the field, because the server does not give this field for its item type, or cannot have the creators, because one of them has a creator type that the server does not name for its item type. The merge SHALL then stop before its first write, with an error that lists each such value and names the parameter `drop_fields`. It SHALL treat `inPublications` in the same way, because My Publications is public and the merge does not publish an item. When the item types differ, the merge SHALL ask the server which creator types the kept item can have, and SHALL stop before its first write when it gets no answer: the server stores an `author` as another creator type where there are no authors.
+- The caller names the field in the parameter `drop_fields`. The kept item does not get it, and the result SHALL list the value.
+- The kept item cannot have the field, because the server does not give this field for its item type, or cannot have the creators, because one of them has a creator type that the server does not name for its item type. The merge SHALL then stop before its first write, with an error that lists each such value and the names that `drop_fields` needs. It SHALL also list every other value of the duplicates that the merge with these names loses: `drop_fields` leaves a field out for every duplicate, so this includes a value that the kept item could have had. It SHALL treat `inPublications` in the same way, because My Publications is public and the merge does not publish an item. When the item types differ, the merge SHALL ask the server which creator types the kept item can have, and SHALL stop before its first write when it gets no answer: the server stores an `author` as another creator type where there are no authors.
 
 Two fields hold several values. A line of `extra` that the kept item does not have SHALL be added below its own lines, except when it is of the form `Label: value` and the kept item has that label with another value: that line is listed as another value. A related item that the kept item does not have SHALL be added to its relations, except the items of the merge itself.
 
 The optional parameter `drop_fields` names fields whose values are not taken over. The merge SHALL leave them out and list their values in the result. When `drop_fields` is not a list of names, or a name is not a field of a duplicate, the merge SHALL return an error and SHALL NOT write anything. Tags and collections cannot be named.
 
-When the server refuses the write to the kept item as not valid (status 400), the error SHALL list the values of the duplicates that the write put into empty fields and those that the kept item does not get, and SHALL say that `drop_fields` leaves the field of every duplicate out.
+When the server refuses the write to the kept item as not valid (status 400), the error SHALL name the fields of the write other than tags and collections, SHALL list every value of the duplicates that the merge loses when `drop_fields` names all of these fields, and SHALL say that `drop_fields` leaves the field of every duplicate out. When the write has only tags and collections, the error SHALL NOT propose `drop_fields`.
 
 When the deletion gets no clear answer, the error SHALL list the same values as the result would.
 
@@ -619,6 +620,12 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 - **WHEN** they are merged
 - **THEN** the kept item has its own relations and the two other items, and none to an item of the merge
 
+##### Example: relation to a note of a duplicate
+
+- **GIVEN** two duplicates, and the first one is related to a note below the second one
+- **WHEN** they are merged
+- **THEN** the kept item has the note and the relation to it, and the duplicates are deleted; when another client changes the text of the note after the write to the kept item, or the note cannot be read again, the tool returns an error and the note is still below the duplicate
+
 #### Scenario: The kept item cannot have a field
 
 - **WHEN** a duplicate has a value for a field that the kept item cannot have
@@ -654,6 +661,12 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 - **WHEN** it is merged
 - **THEN** the tool returns an error with the name and the creator type of the person, the creator types that the kept item can have and the name `drop_fields`, and no write request is sent; with `drop_fields` `creators` the merge is done and the result lists the person
 
+##### Example: creators of another duplicate
+
+- **GIVEN** a presentation without creators but with a date to keep, a journal article with an author and another date, and a second one with a contributor and a language
+- **WHEN** they are merged
+- **THEN** the tool returns an error that lists the author, and separately the contributor of the second article and the date of the first one as also lost with `drop_fields` `creators`, and no write request is sent; the merge with `drop_fields` `creators` loses these three values and no other one
+
 ##### Example: creators that it can have
 
 - **GIVEN** a presentation without creators to keep, and a journal article with a contributor
@@ -662,9 +675,9 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 
 ##### Example: refused write
 
-- **GIVEN** two duplicates with the languages `en` and `de`, and a server that refuses the write to the kept item with status 400
+- **GIVEN** two duplicates with the languages `en` and `de`, the first one also with a line of `extra` and a related item that the kept item does not have, and a server that refuses the write to the kept item with status 400
 - **WHEN** they are merged
-- **THEN** the error lists both languages with the keys of the duplicates and names `drop_fields`, and nothing is deleted
+- **THEN** the error lists both languages, the `extra` and the related item with the keys of the duplicates and names `drop_fields`, it does not say that the kept item has a value of its own, and nothing is deleted; when the write had only a tag, the error does not name `drop_fields`
 
 ##### Example: name that no duplicate has
 
