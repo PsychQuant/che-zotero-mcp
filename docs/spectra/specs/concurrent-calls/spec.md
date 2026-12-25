@@ -8,11 +8,11 @@ What happens when a client calls several tools at the same time.
 
 ### Requirement: Calls at the same time do not end the server
 
-The server answers a call before the ones before it are finished. Tools that read the local Zotero library, search the index of semantic search or build it SHALL give each call its answer when they are called at the same time, and SHALL NOT end the server. A search during a build SHALL use the index as it is at that moment. Two builds at the same time SHALL both be done, and the stored index SHALL be complete afterwards. While the model is loaded, tools that do not need it SHALL NOT wait for it.
+The server answers a call before the ones before it are finished. Tools that read the local Zotero library, or that search the index of semantic search or build it, SHALL give each call its answer when they are called at the same time, and SHALL NOT end the server. This does not cover the graph tools, `graph_import_from_zotero` included, which use a graph without a lock. A search during a build SHALL use the index as it is at that moment. Two builds at the same time SHALL both be done, and the stored index SHALL be complete afterwards. While the model is being loaded, tools that do not need it SHALL NOT wait for it.
 
 #### Scenario: Several calls come at once
 
-- **WHEN** a client sends several calls and does not wait for the answers
+- **WHEN** a client sends several calls of these tools and does not wait for the answers
 - **THEN** each call gets its answer and the server goes on
 
 ##### Example: reading the library
