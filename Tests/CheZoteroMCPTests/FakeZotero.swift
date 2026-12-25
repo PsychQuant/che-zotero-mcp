@@ -8,8 +8,11 @@ import XCTest
 /// It follows https://www.zotero.org/support/dev/web_api/v3/write_requests: a list in a PATCH replaces the whole list,
 /// and a write that does not carry the current version number gets 412. What the page does not say follows the server's
 /// source (https://github.com/zotero/dataserver): deleting an item deletes everything below it, a list of child items
-/// leaves out what is in the trash unless the request asks for it, and it never tells a key without access to notes that
-/// there are any. A quick search (`q`) looks at titles, creators and years, not at DOIs.
+/// leaves out what is in the trash unless the request asks for it, an attachment that can have no annotations gets 400 for it, and it never tells a key without access to notes that
+/// there are any. An answer lists every field of the item's type, empty ones too, and a write of a field or a creator
+/// type that the item's type does not have gets 400, except that `author` becomes the first creator type of an item type
+/// that has no authors. It stores a text without the spaces around it. When an item gets a related item, that one gets
+/// the relation too, and the same new version. A quick search (`q`) looks at titles, creators and years, not at DOIs.
 ///
 /// It also stands in for doi.org, which knows every DOI that starts with 10.1000/ and the short DOI 10/short-of-x. Other
 /// addresses get 501.
@@ -36,6 +39,22 @@ final class FakeZotero: URLProtocol {
     }
 
     private static let host = "zotero.invalid"
+    /// Some of the fields and creator types of some item types. The server has no opinion here about other types.
+    private static let types: [String: (fields: Set<String>, creators: [String])] = [
+        "journalArticle": (["title", "abstractNote", "publicationTitle", "volume", "issue", "pages", "date", "series", "language",
+                            "DOI", "ISSN", "shortTitle", "url", "accessDate", "rights", "extra"],
+                           ["author", "contributor", "editor", "translator", "reviewedAuthor"]),
+        "conferencePaper": (["title", "abstractNote", "date", "proceedingsTitle", "conferenceName", "place", "publisher", "volume", "pages",
+                             "series", "language", "DOI", "ISBN", "shortTitle", "url", "accessDate", "rights", "extra"],
+                            ["author", "contributor", "editor", "translator", "seriesEditor"]),
+        "presentation": (["title", "abstractNote", "date", "presentationType", "place", "meetingName", "url", "accessDate", "language",
+                          "shortTitle", "rights", "extra"],
+                         ["presenter", "contributor"]),
+    ]
+    /// What an item of any type can have.
+    private static let common: Set<String> = ["itemType", "creators", "tags", "collections", "relations", "parentItem", "deleted", "inPublications"]
+    /// The kinds of files that can have annotations. The server refuses a request for what is below another one, or below a link.
+    private static let withAnnotations: Set<String> = ["application/pdf", "application/epub+zip", "text/html"]
     private static let userID = 1
     private static let lock = NSLock()
     private static var items: [String: Item] = [:]
@@ -57,6 +76,9 @@ final class FakeZotero: URLProtocol {
             readCount = (0, 0)
         }
     }
+
+    /// The fields that an item of this type has, without the creators and what every item can have.
+    static func fields(of itemType: String) -> Set<String> { types[itemType]?.fields ?? [] }
 
     static func item(_ key: String) -> Item? { lock.withLock { items[key] } }
     static var allItems: [String: Item] { lock.withLock { items } }
@@ -161,6 +183,8 @@ final class FakeZotero: URLProtocol {
         var answer: Answer
         if url.path == "/keys/current", method == "GET" {
             answer = json(["userID": userID, "access": ["user": ["library": true, "files": true, "notes": notesAccess, "write": true]]])
+        } else if url.path == "/itemTypeCreatorTypes", method == "GET" {
+            answer = types[parameters["itemType"] ?? ""].map { json($0.creators.map { ["creatorType": $0, "localized": $0] }) } ?? Answer(status: 400)
         } else if url.path == "\(library)/items", method == "GET" {
             answer = list(items.filter { isFound($0.value, parameters) }, parameters)
         } else if url.path == "\(library)/items", method == "POST" {
@@ -198,7 +222,12 @@ final class FakeZotero: URLProtocol {
         case "PATCH":
             let change = try! JSONSerialization.jsonObject(with: body(of: request)) as! [String: Any]
             if let parent = change["parentItem"] as? String, items[parent] == nil { return Answer(status: 409) }
-            apply(change, to: key)
+            if let refusal = refusal(of: change, for: item.data["itemType"] as? String ?? "") {
+                return Answer(status: 400, body: Data(refusal.utf8))
+            }
+            let old = relatedKeys(item.data["relations"])
+            apply(change.mapValues { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? $0 }, to: key)
+            for related in relatedKeys(change["relations"]).subtracting(old) { relate(related, to: key) }
         case "DELETE":
             remove([key])
         default:
@@ -207,8 +236,43 @@ final class FakeZotero: URLProtocol {
         return Answer(status: 204)
     }
 
+    /// The keys of the related items in this library.
+    private static func relatedKeys(_ relations: Any?) -> Set<String> {
+        let related = (relations as? [String: Any])?["dc:relation"]
+        let addresses = related as? [String] ?? (related as? String).map { [$0] } ?? []
+        return Set(addresses.filter { $0.hasPrefix(address("")) }.map { String($0.dropFirst(address("").count)) })
+    }
+
+    static func address(_ key: String) -> String { "http://zotero.org/users/\(userID)/items/\(key)" }
+
+    /// The other side of a new relation.
+    private static func relate(_ related: String, to key: String) {
+        guard let keys = items[related].map({ relatedKeys($0.data["relations"]) }) else { return }
+        items[related]?.version = libraryVersion
+        var relations = items[related]?.data["relations"] as? [String: Any] ?? [:]
+        relations["dc:relation"] = keys.union([key]).sorted().map(address)
+        items[related]?.data["relations"] = relations
+    }
+
+    private static func withEmptyFields(_ data: [String: Any]) -> [String: Any] {
+        guard let type = types[data["itemType"] as? String ?? ""] else { return data }
+        var all: [String: Any] = Dictionary(uniqueKeysWithValues: type.fields.map { ($0, "") })
+        all["creators"] = [String]()
+        all["relations"] = [String: String]()
+        return all.merging(data) { $1 }
+    }
+
+    private static func refusal(of change: [String: Any], for itemType: String) -> String? {
+        guard let type = types[itemType] else { return nil }
+        if let field = change.keys.sorted().first(where: { !type.fields.contains($0) && !common.contains($0) }) {
+            return "'\(field)' is not a valid field for type '\(itemType)'"
+        }
+        let creators = (change["creators"] as? [[String: Any]] ?? []).compactMap { $0["creatorType"] as? String }
+        return creators.first { !type.creators.contains($0) && $0 != "author" }.map { "'\($0)' is not a valid creator type for item type '\(itemType)'" }
+    }
+
     private static func object(_ key: String, _ item: Item) -> [String: Any] {
-        ["key": key, "version": item.version, "data": item.data]
+        ["key": key, "version": item.version, "data": withEmptyFields(item.data)]
     }
 
     /// Several items in one request: all of them or none, with the version number of the library.
@@ -221,7 +285,9 @@ final class FakeZotero: URLProtocol {
     }
 
     private static func list(childrenOf key: String, _ parameters: [String: String]) -> Answer {
-        guard items[key] != nil else { return Answer(status: 404) }
+        guard let item = items[key] else { return Answer(status: 404) }
+        if item.data["itemType"] as? String == "attachment",
+           item.data["linkMode"] as? String == "linked_url" || !withAnnotations.contains(item.data["contentType"] as? String ?? "") { return Answer(status: 400) }
         return list(items.filter { $0.value.data["parentItem"] as? String == key && isFound($0.value, parameters) }, parameters)
     }
 
@@ -262,6 +328,14 @@ final class FakeZotero: URLProtocol {
         libraryVersion += 1
         items[key, default: Item(version: 0, data: [:])].version = libraryVersion
         items[key]?.data.merge(change) { _, new in new }
+        if let creators = change["creators"] as? [[String: Any]], let type = types[items[key]?.data["itemType"] as? String ?? ""], !type.creators.contains("author") {
+            items[key]?.data["creators"] = creators.map { $0["creatorType"] as? String == "author" ? $0.merging(["creatorType": type.creators[0]]) { $1 } : $0 }
+        }
+        // An item that gets another type loses the fields that this type does not have.
+        if let type = (change["itemType"] as? String).flatMap({ types[$0] }) {
+            let data = items[key]?.data ?? [:]
+            items[key]?.data = data.filter { type.fields.contains($0.key) || common.contains($0.key) }
+        }
     }
 
     private static func remove(_ keys: [String]) {

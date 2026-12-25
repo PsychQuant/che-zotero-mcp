@@ -17,7 +17,7 @@ final class MergeChildItemsTests: XCTestCase {
     private static let duplicate: [String: Any] = ["itemType": "journalArticle", "title": "A", "tags": [["tag": "dup"]], "collections": ["AAAA1111"]]
 
     private static func file(below parent: String, _ more: [String: Any] = [:]) -> [String: Any] {
-        ["itemType": "attachment", "linkMode": "imported_file", "filename": "paper.pdf", "parentItem": parent, "tags": []].merging(more) { $1 }
+        ["itemType": "attachment", "linkMode": "imported_file", "filename": "paper.pdf", "contentType": "application/pdf", "parentItem": parent, "tags": []].merging(more) { $1 }
     }
 
     private static func note(below parent: String, _ more: [String: Any] = [:]) -> [String: Any] {
@@ -383,6 +383,20 @@ final class MergeChildItemsTests: XCTestCase {
         try await prepare(["KEEP0001": Self.kept.merging(["deleted": 1]) { $1 }])
 
         assertRefused(try await merge(), saying: "trash")
+    }
+
+    // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / answer about the trash that is not clear
+    func testAnUnclearAnswerAboutTheTrashCountsAsInTheTrash() async throws {
+        let unclear: [Any] = ["yes", NSNull(), true, 7, [1]]
+        for deleted in unclear {
+            try await prepare(["KEEP0001": Self.kept.merging(["deleted": deleted]) { $1 }])
+            assertRefused(try await merge(), saying: "is in the trash, or the server gives no clear answer about that")
+        }
+        for deleted: Any in [false, 0] {
+            try await prepare(["KEEP0001": Self.kept.merging(["deleted": deleted]) { $1 }])
+            let answer = try await merge()
+            XCTAssertFalse(answer.isError, answer.text)
+        }
     }
 
     // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / incomplete list of child items

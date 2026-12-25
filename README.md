@@ -76,6 +76,8 @@ Inspired by [54yyyu/zotero-mcp](https://github.com/54yyyu/zotero-mcp) (Python), 
 
 ## Installation
 
+Download `CheZoteroMCP` and `mlx.metallib` from the [latest release](https://github.com/PsychQuant/che-zotero-mcp/releases/latest) into the same folder, for example `~/bin`. Semantic search needs the second file; on a new installation it does not work yet for another reason ([#35](https://github.com/PsychQuant/che-zotero-mcp/issues/35)).
+
 ### Claude Code CLI
 
 ```bash
@@ -299,7 +301,16 @@ The server does not know what Zotero has not synced yet, and a merge could lose 
 It cannot see these. Take care of them yourself:
 
 - changes on another computer, or in another user account of this one, that are not synced yet
+- something that you put into My Publications in Zotero and that is not synced yet, or that another program puts there while the merge is running
 - a data folder or a profile that is only given with `-datadir` or `-profile` when Zotero is started
+
+The kept item gets the tags, collections, attachments and notes of the duplicates, and every field, the creators, the related items and the lines of Extra that it does not have. Where it has another value, its own stays and the result lists the value of the duplicate, which is deleted after that.
+
+When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything. The error lists these values, and everything else that is lost when you name these fields in `drop_fields`: a named field is left out for every duplicate.
+
+The merge also stops when something is in My Publications, which is public: one of the items, an attachment or a note below one, or an image or annotation in those, in the trash or not. It does the same when the server gives no clear answer about that. The error lists what is there, the values that would be written and what would be moved. Then either take what is listed out of My Publications, or merge with `allow_my_publications: true`. Agree to that only when others may see everything that the kept item has after the merge, what it had before included, and everything that is moved to it.
+
+The merge puts nothing into My Publications. A duplicate that is there is deleted, so it is not there any more. When the kept item is not there either, it does not take that place: put it there after the merge with `zotero_set_in_my_publications` if you want that.
 
 ### Common issues
 
@@ -318,7 +329,7 @@ It cannot see these. Take care of them yourself:
 
 | Version | Changes |
 |---------|---------|
-| v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; creating a collection or an item finds the one that exists already, and creates nothing when it cannot check; writes start from the server's current data; `--version` |
+| v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; the kept item gets everything that it lacks, and the merge asks before content is lost (`drop_fields`) or can become public (`allow_my_publications`); creating a collection or an item finds the one that exists already, and creates nothing when it cannot check; writes start from the server's current data; `--version` |
 | v1.17.1 | Author search UX: `academic_search_author` and `orcid_get_publications` now suggest creating a Zotero collection and batch-importing papers |
 | v1.17.0 | Embedded graph engine: 13 new tools for researcher network analysis — `graph_import_from_zotero`, `graph_query` (Cypher), shortest path, co-author stats, citation network, community detection. Binary persistence with custom format. 50 tools total. |
 | v1.16.0 | Reference resolution and CV import: `resolve_references` (reverse DOI lookup via CrossRef + OpenAlex + PubMed), `import_publications_to_zotero(source='references')` for one-call CV/bibliography import |

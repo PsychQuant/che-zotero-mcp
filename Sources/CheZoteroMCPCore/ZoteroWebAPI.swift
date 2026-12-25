@@ -95,11 +95,21 @@ public struct ZoteroServerItem {
 
     public var itemType: String { data["itemType"] as? String ?? "" }
     public var title: String? { data["title"] as? String }
-    var isInTrash: Bool { (data["deleted"] as? Int ?? 0) != 0 }
+    /// Whether the item is in the trash. The server names it only for an item that is there; an answer that is not clear counts as yes.
+    var isInTrash: Bool {
+        guard let answer = data["deleted"] else { return false }
+        return answer as? Int != 0
+    }
+    /// Whether the item is in My Publications. The server names it only for an item that is there; nil when it gives another
+    /// answer than true or false. A number is another answer, although Swift would convert 0 and 1.
+    var isInPublications: Bool? {
+        guard let answer = data["inPublications"] else { return false }
+        return CFGetTypeID(answer as CFTypeRef) == CFBooleanGetTypeID() ? answer as? Bool : nil
+    }
 
     /// Whether another answer has the same content, whatever its version number is.
-    func hasSameContent(as other: ZoteroServerItem) -> Bool {
-        func content(_ item: ZoteroServerItem) -> NSDictionary { item.data.filter { $0.key != "version" } as NSDictionary }
+    func hasSameContent(as other: ZoteroServerItem, except fields: Set<String> = []) -> Bool {
+        func content(_ item: ZoteroServerItem) -> NSDictionary { item.data.filter { $0.key != "version" && !fields.contains($0.key) } as NSDictionary }
         return content(self) == content(other)
     }
 
@@ -117,6 +127,20 @@ public struct ZoteroServerItem {
             throw ZoteroWebAPIError.writeFailed("the server gives no tags for item \(key), so nothing was written.")
         }
         return tags
+    }
+
+    /// The addresses of related items by kind. The server gives one address as a text and several as a list.
+    func relations() throws -> [String: [String]] {
+        guard let relations = data["relations"], (relations as? [Any])?.isEmpty != true else { return [:] }
+        guard let relations = relations as? [String: Any] else { throw unreadableRelations }
+        return try relations.mapValues {
+            guard let addresses = $0 as? [String] ?? ($0 as? String).map({ [$0] }) else { throw unreadableRelations }
+            return addresses
+        }
+    }
+
+    private var unreadableRelations: ZoteroWebAPIError {
+        .writeFailed("the relations that the server gives for item \(key) cannot be read, so nothing was written.")
     }
 }
 
@@ -405,6 +429,23 @@ public class ZoteroWebAPI {
         }
 
         return ZoteroServerItem(key: itemKey, version: version, data: fields)
+    }
+
+    /// The creator types that an item of this type can have, such as `author` and `editor`.
+    func creatorTypes(of itemType: String) async throws -> Set<String> {
+        var address = URLComponents(string: "\(baseURL)/itemTypeCreatorTypes")!
+        address.queryItems = [URLQueryItem(name: "itemType", value: itemType)]
+        let (data, response) = try await session.data(for: makeRequest(method: "GET", url: address.url!))
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw ZoteroWebAPIError.networkError("Invalid response")
+        }
+        guard httpResponse.statusCode == 200 else {
+            throw ZoteroWebAPIError.httpError(httpResponse.statusCode, "cannot read the creator types of \(itemType)")
+        }
+        guard let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw ZoteroWebAPIError.networkError("Cannot parse the creator types of \(itemType)")
+        }
+        return Set(list.compactMap { $0["creatorType"] as? String })
     }
 
     /// All attachments and notes below an item, those in the trash too, with the version of the library they were read at.

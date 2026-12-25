@@ -170,43 +170,6 @@ public struct DuplicateDetector {
         return score
     }
 
-    // MARK: - Merge Logic
-
-    /// What the primary item is missing and the secondaries have: tags, collections, and values for its empty fields.
-    /// Works on the server's content, not the local database's, because the result is written back to the server.
-    static func computeMerge(
-        primary: ZoteroServerItem,
-        secondaries: [ZoteroServerItem]
-    ) throws -> (addedTags: [[String: Any]], addedCollections: [String], fieldsToFill: [String: String]) {
-        // Tags that only the duplicates have; a tag that several items have stays as the first one has it
-        var tagNames = Set(try primary.tags().compactMap { $0["tag"] as? String })
-        let addedTags = try secondaries.flatMap { try $0.tags() }
-            .filter { ($0["tag"] as? String).map { tagNames.insert($0).inserted } ?? false }
-
-        var collectionKeys = Set(try primary.collections())
-        let addedCollections = try secondaries.flatMap { try $0.collections() }
-            .filter { collectionKeys.insert($0).inserted }
-
-        // Fill missing fields from secondaries
-        let fillableFields = ["abstractNote", "DOI", "url", "volume", "issue", "pages",
-                              "publicationTitle", "date", "publisher", "place", "ISBN", "ISSN"]
-        var fieldsToFill: [String: String] = [:]
-        for fieldName in fillableFields {
-            let primaryValue = primary.data[fieldName] as? String ?? ""
-            if primaryValue.isEmpty {
-                // Find first secondary that has this field
-                for sec in secondaries {
-                    if let v = sec.data[fieldName] as? String, !v.isEmpty {
-                        fieldsToFill[fieldName] = v
-                        break
-                    }
-                }
-            }
-        }
-
-        return (addedTags: addedTags, addedCollections: addedCollections, fieldsToFill: fieldsToFill)
-    }
-
     // MARK: - Title Similarity
 
     static func normalizeTitle(_ title: String) -> String {
