@@ -18,8 +18,10 @@
   - A merge is refused while Zotero has attachments or notes below a duplicate that it has not synced yet, because the next sync would delete them. Let Zotero sync, then quit it, then merge: Zotero locks its database while it is open.
   - The check looks in the data folder that Zotero uses, in every profile, not only in `~/Zotero`, and the merge stops when that folder is not certain (#21).
   - A merge is also refused while Zotero has changes to the item to keep that it has not synced yet, such as putting it in the trash (#21).
+  - A merge is also refused when the item to keep is in the trash or is also in `delete_keys`, and when there are more than 50 duplicates.
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
   - Reads from the Zotero Web API no longer take an answer from a local cache.
+- Tools that change an item or a collection refuse a key that is not eight capital letters or digits (#5).
 
 ## [1.17.2] - 2026-04-14
 
