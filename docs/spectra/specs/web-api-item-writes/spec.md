@@ -515,16 +515,15 @@ The databases are those in the data folders that the settings of the Zotero prof
 - **THEN** the merge is completed
 
 ---
-
 ### Requirement: Nothing is created without a complete check
 
-Before `zotero_create_collection` creates a collection, it SHALL look through all collections of the library on the server for one with the same name at the same place. Before `zotero_create_item` with a DOI, `zotero_add_item_by_doi` or an import creates an item for a DOI, it SHALL look for the DOI in all items of the library on the server: in the field `DOI` and in lines of `extra` that start with `DOI:`, without regard to capital letters, to an address (`doi.org`, `dx.doi.org` or `www.doi.org`) or label in front of the DOI, or to characters that are written with percent signs. When `zotero_add_item_by_doi` or an import gets another DOI for the paper from the registry, it SHALL look for that one too. What is in the trash does not count. The tools SHALL NOT use the quick search of the server for this, because it does not look at DOIs.
+Before `zotero_create_collection` creates a collection, it SHALL look through all collections of the library on the server for one with the same name at the same place. Before `zotero_create_item` with a DOI, `zotero_add_item_by_doi` or an import creates an item for a DOI, it SHALL look for the DOI in all items of the library on the server: in the field `DOI` and in lines of `extra` that start with `DOI:`, without regard to capital letters, to an address (`doi.org`, `dx.doi.org` or `www.doi.org`) or label in front of the DOI, or to characters that are written with percent signs. A text that does not start with `10.` or, as a short DOI does, with `10/` after that is not a DOI, and is not compared with anything. The check does not change the text with which the tools ask the registries, such as doi.org, for the details of a DOI. When `zotero_add_item_by_doi` or an import gets another DOI for the paper from the registry, it SHALL look for that one too. What is in the trash does not count. The tools SHALL NOT use the quick search of the server for this, because it does not look at DOIs.
 
 When this check cannot be finished, the tool SHALL create nothing and return an error that says so. An import SHALL list a DOI whose check could not be finished as failed, with that error, and SHALL NOT ask the server again for the other DOIs of the list; it lists them as failed too.
 
 The check and the creation are two requests. An item or collection that another client, or another call at the same time, creates between them is not noticed.
 
-An import of DOIs (`dois`, `orcid` or `openalex_orcid`) treats two spellings of one DOI in its list, compared in the same way, as one. In a list of references or a CV, the second one is found on the server, because the first one was created. Unless `skip_existing` is false, it SHALL first leave out what the personal library in the local database has: a reference with a DOI when an item has that DOI, and a reference without one when an item has the same title, without regard to capital letters and to spaces around it. Items in the trash and in group libraries do not count. It SHALL say in its result how many references the local database could not answer.
+When the list of an import has one DOI in two spellings, the second one is found on the server, because the first one was created. Unless `skip_existing` is false, an import SHALL first leave out what the personal library in the local database has: a reference with a DOI when an item has that DOI, and a reference without one when an item has the same title, without regard to capital letters and to spaces around it. Items in the trash and in group libraries do not count. The result for a list of references or a CV SHALL name each reference that is left out in this way. An import SHALL say in its result how many references the local database could not answer.
 
 #### Scenario: The collection exists already
 
@@ -594,13 +593,25 @@ An import of DOIs (`dois`, `orcid` or `openalex_orcid`) treats two spellings of 
 
 - **GIVEN** three items in the local database whose titles contain the word engines, of which the last one is `On Engines`
 - **WHEN** an import looks for `on engines` and for `Engines`
-- **THEN** it leaves out the first and not the second; when the database is locked, it says that both could not be checked
+- **THEN** it leaves out the first and names it, and does not leave out the second; when the database is locked, it says that both could not be checked
 
 ##### Example: two DOIs of one paper
 
 - **GIVEN** an item with the DOI `10.1000/old`, and a DOI that the registry gives as `10.1000/old`
 - **WHEN** an item is to be added with that other DOI
 - **THEN** the tool gives the key of the one that exists, and no write request is sent
+
+##### Example: short DOI
+
+- **GIVEN** an item whose field `DOI` holds the short DOI `10/Abc`, and another short DOI that the registry gives as `10.1000/new`
+- **WHEN** an item is to be created with `https://doi.org/10/abc`, one is to be added with the other short DOI, and then one with `10.1000/new`
+- **THEN** the first exists already, the second is created with the details from the registry, and the third exists already
+
+##### Example: text that is not a DOI
+
+- **GIVEN** an item on the server and one in the local database whose fields `DOI` hold `n/a`
+- **WHEN** an item is to be created with the DOI `n/a`, and a list with `n/a` is tried with `dry_run`
+- **THEN** the item is created without a request for the items of the library, and the list has nothing that is already in Zotero
 
 ##### Example: two checks at the same time
 
@@ -610,7 +621,7 @@ An import of DOIs (`dois`, `orcid` or `openalex_orcid`) treats two spellings of 
 
 ##### Example: one DOI twice in a list
 
-- **GIVEN** a list with `http://dx.doi.org/10.1000/new` and `doi:10.1000/NEW`, and a library without this DOI
+- **GIVEN** a list with `10.1000/new`, `https://doi.org/10.1000/NEW` and `http://dx.doi.org/10.1000/new`, and a library without this DOI
 - **WHEN** the list is imported
 - **THEN** one item is created
 
@@ -654,25 +665,3 @@ An import of DOIs (`dois`, `orcid` or `openalex_orcid`) treats two spellings of 
 - **GIVEN** a server that answers the first request for the items with an error, and a list of three DOIs
 - **WHEN** the list is imported as DOIs, as references or from a CV
 - **THEN** the result lists all three as failed and says that nothing was created for them, and only one request for the items is sent
-
----
-### Requirement: A DOI is looked up as a whole
-
-`academic_lookup_doi`, `zotero_add_item_by_doi` and the imports ask the registries (doi.org, Crossref, OpenAlex and Airiti) for the details of a DOI. They SHALL first take off an address or a label in front of it and read characters that are written with percent signs, in the same way as the check for an existing item. They SHALL write the DOI in the address of the request so that all of it arrives, also `#`, `?` and `%`. A text that does not start with `10.` then is not a DOI: the tool SHALL say so, and SHALL NOT ask a registry or create an item.
-
-#### Scenario: A DOI is looked up
-
-- **WHEN** a tool gets a DOI in one of these spellings
-- **THEN** every registry gets the same whole DOI
-
-##### Example: characters that mean something in an address
-
-- **GIVEN** the DOI `10.1000/a#b?c`, written as `https://doi.org/10.1000/a%23b%3Fc` or `doi:10.1000/a#b?c`
-- **WHEN** it is looked up with `academic_lookup_doi`
-- **THEN** the paper with the DOI `10.1000/a#b?c` is found, with its number of citations from OpenAlex; and a DOI with a `#` that only Airiti knows is found there
-
-##### Example: label without a DOI
-
-- **GIVEN** the texts `doi:`, `https://doi.org/`, `not a DOI` and an empty one
-- **WHEN** an item is to be added with one of them, or one is looked up with `academic_lookup_doi`
-- **THEN** the tool says that this is not a DOI, as an error when an item was to be added, and no write request is sent; an import lists such an entry as failed
