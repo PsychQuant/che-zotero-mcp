@@ -111,7 +111,7 @@ struct DuplicateMerge {
         return now.version
     }
 
-    /// A value that the kept item cannot have is lost with its duplicate, and one that a public item gets becomes public.
+    /// A value that the kept item cannot have is lost with its duplicate, and one that a public item gets can become public.
     /// Both are for the caller to decide.
     private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, creatorTypes: Set<String>?) throws {
         let withoutPlace = content.withoutPlace, madePublic = content.madePublic
@@ -130,13 +130,19 @@ struct DuplicateMerge {
         }
         if !madePublic.isEmpty {
             let place = kept.isInPublications == true ? "is in My Publications, which is public" : "may be in My Publications, which is public: the answer of the server about it is not clear"
-            lines.append("The item to keep, \(keepKey), \(place). The merge would write these values of duplicates that are not there to this item that everybody can see:")
+            lines.append("The item to keep, \(keepKey), \(place). The merge would write these values of duplicates that are not public to it:")
             lines += Self.list(madePublic)
+            if content.givesFromPublishedTrash {
+                lines.append("An item in the trash is not public, even when it is in My Publications.")
+            }
+            if madePublic.contains(where: { ["collections", "relations"].contains($0.field) }) {
+                lines.append("Others cannot see the collections and the related items of a public item, but they can see its other fields and find it by its tags.")
+            }
         }
         lines.append("Ask the user what to do:")
         if !withoutPlace.isEmpty { lines.append("- Keep another one of the items.") }
         if !madePublic.isEmpty {
-            lines.append("- To keep these values, but not in public, take \(keepKey) out of My Publications (zotero_set_in_my_publications with in_publications: false) and run the same merge again.")
+            lines.append("- To keep these values without publishing any, take \(keepKey) out of My Publications (zotero_set_in_my_publications with in_publications: false) and run the same merge again.")
         }
         // On a public item, such a note would publish the value.
         let first = content.isPublic ? "" : ", or after you wrote them into a field that the kept item has, such as extra"
@@ -160,7 +166,7 @@ struct DuplicateMerge {
     /// The kept item. In the trash it would disappear, with everything the merge put there, when the trash is emptied.
     private func keptItem() async throws -> ZoteroServerItem {
         let item = try await mergeableItem(keepKey)
-        guard !item.isInTrash else { throw Refusal("The item to keep, \(keepKey), is in the trash. Take it out of the trash first.") }
+        guard !item.isInTrash else { throw Refusal("The item to keep, \(keepKey), is in the trash, or the server gives no clear answer about that. Take it out of the trash first.") }
         return item
     }
 

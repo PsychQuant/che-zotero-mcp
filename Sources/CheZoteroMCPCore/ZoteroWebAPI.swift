@@ -95,13 +95,19 @@ public struct ZoteroServerItem {
 
     public var itemType: String { data["itemType"] as? String ?? "" }
     public var title: String? { data["title"] as? String }
-    var isInTrash: Bool { (data["deleted"] as? Int ?? 0) != 0 }
-    /// Whether the item is in My Publications, which is public. The server names it only for an item that is there; nil when it
-    /// gives another answer than true or false.
+    /// Whether the item is in the trash. The server names it only for an item that is there; an answer that is not clear counts as yes.
+    var isInTrash: Bool {
+        guard let answer = data["deleted"] else { return false }
+        return answer as? Int != 0
+    }
+    /// Whether the item is in My Publications. The server names it only for an item that is there; nil when it gives another
+    /// answer than true or false. A number is another answer, although Swift would convert 0 and 1.
     var isInPublications: Bool? {
         guard let answer = data["inPublications"] else { return false }
-        return answer as? Bool
+        return CFGetTypeID(answer as CFTypeRef) == CFBooleanGetTypeID() ? answer as? Bool : nil
     }
+    /// Whether it is certain that everybody can see the item. The public pages of My Publications show nothing that is in the trash.
+    var isCertainlyPublic: Bool { isInPublications == true && !isInTrash }
 
     /// Whether another answer has the same content, whatever its version number is.
     func hasSameContent(as other: ZoteroServerItem, except fields: Set<String> = []) -> Bool {

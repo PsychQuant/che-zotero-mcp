@@ -91,15 +91,21 @@ struct MergedContent {
         self.given.append(given)
     }
 
-    /// Whether the kept item is in My Publications, or may be.
+    /// Whether the kept item is in My Publications, or may be. It is not in the trash: a merge does not start then.
     var isPublic: Bool { kept.isInPublications != false }
 
-    /// The values that the merge writes to a public item, of duplicates that are not known to be public. Of tags and collections
-    /// the server shows no list there, but its public search finds an item by its tag.
+    /// The values that the merge writes to a public item, of duplicates that are not known to be public. Others can find a tag with
+    /// the public search. They cannot see collections and relations, but the merge does not change a public item without a question.
     var madePublic: [Value] {
         guard isPublic else { return [] }
-        let published = Set(duplicates.filter { $0.isInPublications == true }.map(\.key))
+        let published = Set(duplicates.filter(\.isCertainlyPublic).map(\.key))
         return given.filter { !published.contains($0.itemKey) }
+    }
+
+    /// Whether one of these duplicates is in My Publications and in the trash, where nobody can see it.
+    var givesFromPublishedTrash: Bool {
+        let keys = Set(madePublic.map(\.itemKey))
+        return duplicates.contains { keys.contains($0.key) && $0.isInPublications == true && $0.isInTrash }
     }
 
     /// The fields that `changes` writes; tags and collections are none.

@@ -14,7 +14,7 @@
   - A merge is also refused while Zotero has changes to the item to keep that it has not synced yet, such as putting it in the trash (#21).
   - The kept item now gets everything that it lacks and a duplicate has, such as authors, `extra` and related items, and not only twelve of the fields (#10). Where both have a value, the kept item's stays and the result lists the other one.
   - When the kept item cannot have a field of a duplicate, for example because the item types differ, the merge stops before it writes anything and lists the values (#13). It also stops when a duplicate is in My Publications and the kept item is not. The new parameter `drop_fields` names the fields that may be lost, and the error lists everything that a merge with it loses.
-  - A merge no longer makes private values public. When the item to keep is in My Publications and a duplicate that is not there would give it a value of any field, a tag or a collection, the merge stops before it writes anything and lists the values (#10). Earlier versions filled up to twelve fields, such as the abstract, without saying so.
+  - A merge no longer makes private values public. When the item to keep is in My Publications and a duplicate that is not public, because it is not there or is in the trash, would give it anything, the merge stops before it writes anything and lists the values (#10). Earlier versions filled up to twelve fields, such as the abstract, without saying so.
   - An API key without access to notes can no longer merge items of the personal library, because the server does not tell it that notes exist.
   - Reads from the Zotero Web API no longer take an answer from a local cache.
 - Creating a collection or an item no longer misses one that exists already (#9).

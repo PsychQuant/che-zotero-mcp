@@ -356,6 +356,7 @@ final class MergeContentTests: XCTestCase {
                 // Each field stops the merge by itself.
                 let alone = try await merge([item([field: content[field]!], type: type)], into: item(["title": field == "title" ? "" : "A", "inPublications": true], type: type))
                 assertRefused(alone, saying: ["\n- DUPL0001 \(field): ", #"drop_fields: ["\#(field)"]"#])
+                XCTAssertEqual(alone.text.contains("Others cannot see the collections and the related items"), ["collections", "relations"].contains(field), alone.text)
             }
 
             FakeZotero.reset(["KEEP0001": published, "DUPL0001": item(content, type: type)])
@@ -378,9 +379,57 @@ final class MergeContentTests: XCTestCase {
         XCTAssertEqual(kept("extra"), "Known\nPMID: 1" as NSString)
     }
 
+    // spectra-scenario: web-api-item-writes / The kept item is public / every state of both items
+    func testEveryStateOfBothItems() async throws {
+        // Without a value, the server names neither. "yes" is an answer that is not clear.
+        let publications: [Any?] = [nil, false, true, "yes"], trash: [Any?] = [nil, 0, 1, "yes"]
+        func state(_ inPublications: Any?, _ deleted: Any?, _ content: Content = [:]) -> Content {
+            var content = item(content)
+            content["inPublications"] = inPublications
+            content["deleted"] = deleted
+            return content
+        }
+        for (keptPlace, keptPublished) in publications.enumerated() {
+            for (keptTrash, keptDeleted) in trash.enumerated() {
+                for (place, published) in publications.enumerated() {
+                    for (trashed, deleted) in trash.enumerated() {
+                        let answer = try await merge([state(published, deleted, ["language": "en"])], into: state(keptPublished, keptDeleted))
+                        let cell = "kept \(keptPublished ?? "-") \(keptDeleted ?? "-"), duplicate \(published ?? "-") \(deleted ?? "-"): \(answer.text)"
+                        let refusedFor: String?
+                        if keptTrash >= 2 {
+                            refusedFor = "is in the trash"
+                        } else if keptPlace >= 2 {
+                            refusedFor = place == 2 && trashed < 2 ? nil : "that are not public to it:\n- DUPL0001 language: en\n"
+                        } else {
+                            refusedFor = place >= 2 ? "would be lost:\n- DUPL0001 inPublications: " : nil
+                        }
+                        XCTAssertEqual(answer.isError, refusedFor != nil, cell)
+                        XCTAssertEqual(FakeZotero.writes.isEmpty, refusedFor != nil, cell)
+                        XCTAssertEqual(kept("language"), refusedFor == nil ? "en" as NSString : nil, cell)
+                        if let refusedFor { XCTAssertTrue(answer.text.contains(refusedFor), cell) }
+                        if keptTrash < 2, keptPlace < 2 { XCTAssertFalse(answer.text.contains("not public to it"), cell) }
+                    }
+                }
+            }
+        }
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item is public / duplicate in the trash
+    func testAPublishedDuplicateInTheTrashIsNotPublic() async throws {
+        let published = item(["inPublications": true])
+        let answer = try await merge([item(["inPublications": true, "deleted": 1, "abstractNote": "withdrawn"]), item(["inPublications": true, "language": "en"])],
+                                     into: published)
+
+        assertRefused(answer, saying: ["that are not public to it:\n- DUPL0001 abstractNote: withdrawn\n", "An item in the trash is not public", #"drop_fields: ["abstractNote"]"#])
+        XCTAssertFalse(answer.text.contains("DUPL0002"), answer.text)
+        assertMerged(try await mergeAgain(dropping: ["abstractNote"]))
+        XCTAssertNil(kept("abstractNote"))
+        XCTAssertEqual(kept("language"), "en" as NSString)
+    }
+
     // spectra-scenario: web-api-item-writes / The kept item is public / answer that is not clear
     func testAnUnclearAnswerAboutMyPublicationsCountsAsPublic() async throws {
-        let answers: [Any] = ["yes", NSNull(), 7, ["true"]]
+        let answers: [Any] = ["yes", NSNull(), 0, 1, 7, ["true"]]
         for answer in answers {
             assertRefused(try await merge([item(["language": "en"])], into: item(["inPublications": answer])), saying: ["DUPL0001 language: en", "is not clear"])
             // The other way round it is not certain that the value is public already.
@@ -420,7 +469,8 @@ final class MergeContentTests: XCTestCase {
         let answer = try await merge(duplicates, into: published)
 
         assertRefused(answer, saying: ["cannot have these values of the duplicates, so they would be lost:\n- DUPL0002 ISBN: 978-3\n",
-                                       "everybody can see:\n- DUPL0002 shortTitle: Draft\n", #"drop_fields: ["ISBN", "shortTitle"]"#])
+                                       "that are not public to it:\n- DUPL0002 shortTitle: Draft\n", #"drop_fields: ["ISBN", "shortTitle"]"#])
+        XCTAssertFalse(answer.text.contains("Others cannot see"), "No collection and no related item is listed: \(answer.text)")
         XCTAssertFalse(answer.text.contains("such as extra"), "The advice would publish the value: \(answer.text)")
         XCTAssertFalse(answer.text.contains("DUPL0001 language"), answer.text)
         assertMerged(try await mergeAgain(dropping: ["ISBN", "shortTitle"]))
