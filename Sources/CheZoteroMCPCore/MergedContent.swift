@@ -24,7 +24,7 @@ struct MergedContent {
 
     /// The new values of the kept item, each one complete. Empty when it has everything already.
     private(set) var changes: [String: Any] = [:]
-    /// What `changes` takes from each duplicate: every field of it, but not the tags and collections.
+    /// What `changes` takes from each duplicate, tags and collections too.
     private(set) var given: [Value] = []
     private(set) var addedTags: [String] = []
     private(set) var addedCollections: [String] = []
@@ -40,9 +40,12 @@ struct MergedContent {
     private let leavingOut: Set<String>
     private let creatorTypes: Set<String>?
 
-    /// Not content of its own: what makes the item this item, and the lists that are merged by themselves.
-    private static let notFields: Set<String> = ["key", "version", "itemType", "dateAdded", "dateModified", "deleted", "parentItem", "tags", "collections"]
+    /// Not content of its own, but what makes the item this item.
+    private static let notFields: Set<String> = ["key", "version", "itemType", "dateAdded", "dateModified", "deleted", "parentItem"]
+    /// They always take what the kept item does not have. No item type is without them.
+    private static let lists: Set<String> = ["tags", "collections"]
 
+    /// The names that a caller can leave out.
     static func fieldNames(of item: ZoteroServerItem) -> Set<String> { Set(item.data.keys).subtracting(notFields) }
 
     /// Works on the server's content, not the local database's, because the result is written back to the server.
@@ -53,20 +56,12 @@ struct MergedContent {
         self.leavingOut = leavingOut
         self.creatorTypes = creatorTypes
 
-        // A tag that several items have stays as the first one has it
-        var tagNames = Set(try kept.tags().compactMap { $0["tag"] as? String })
-        let newTags = try duplicates.flatMap { try $0.tags() }
-            .filter { ($0["tag"] as? String).map { tagNames.insert($0).inserted } ?? false }
-        if !newTags.isEmpty { changes["tags"] = try kept.tags() + newTags }
-        addedTags = newTags.compactMap { $0["tag"] as? String }.sorted()
-
-        var collectionKeys = Set(try kept.collections())
-        addedCollections = try duplicates.flatMap { try $0.collections() }.filter { collectionKeys.insert($0).inserted }
-        if !addedCollections.isEmpty { changes["collections"] = try kept.collections() + addedCollections }
+        try addTags()
+        try addCollections()
 
         let mergedKeys = [kept.key] + duplicates.map(\.key)
         for duplicate in duplicates {
-            for field in Self.fieldNames(of: duplicate).sorted() {
+            for field in Self.fieldNames(of: duplicate).subtracting(Self.lists).sorted() {
                 let value = Value(itemKey: duplicate.key, field: field, value: duplicate.data[field]!)
                 let keptValue = changes[field] ?? kept.data[field]
                 if Self.isEmpty(value.value) || Self.isSame(value.value, keptValue) { continue }
@@ -90,22 +85,25 @@ struct MergedContent {
         }
     }
 
-    /// The only place that changes a field of the kept item, so that `given` has all of them.
+    /// The only place that changes something of the kept item, so that `given` has all of it.
     private mutating func write(_ newValue: Any, for given: Value) {
         changes[given.field] = newValue
         self.given.append(given)
     }
 
-    /// The values that anybody could read after the write: the kept item is in My Publications, or may be, and the duplicate is
-    /// not known to be there. The public pages show no tags and collections, so these are not in `given`.
+    /// Whether the kept item is in My Publications, or may be.
+    var isPublic: Bool { kept.isInPublications != false }
+
+    /// The values that the merge writes to a public item, of duplicates that are not known to be public. Of tags and collections
+    /// the server shows no list there, but its public search finds an item by its tag.
     var madePublic: [Value] {
-        guard kept.isInPublications != false else { return [] }
+        guard isPublic else { return [] }
         let published = Set(duplicates.filter { $0.isInPublications == true }.map(\.key))
         return given.filter { !published.contains($0.itemKey) }
     }
 
     /// The fields that `changes` writes; tags and collections are none.
-    var changedFields: [String] { changes.keys.filter { !["tags", "collections"].contains($0) }.sorted() }
+    var changedFields: [String] { changes.keys.filter { !Self.lists.contains($0) }.sorted() }
 
     /// The values that the kept item could have or has otherwise, and that are lost with the duplicates.
     var notTaken: [Value] { leftOut + different }
@@ -136,6 +134,40 @@ struct MergedContent {
     }
 
     // MARK: - Fields with several values
+
+    /// A tag that several items have stays as the first one has it.
+    private mutating func addTags() throws {
+        var tags = try kept.tags()
+        var names = Set(tags.compactMap { $0["tag"] as? String })
+        for duplicate in duplicates {
+            let new = try duplicate.tags().filter { ($0["tag"] as? String).map { names.insert($0).inserted } ?? false }
+            if new.isEmpty { continue }
+            let value = Value(itemKey: duplicate.key, field: "tags", value: new)
+            if leavingOut.contains("tags") {
+                leftOut.append(value)
+            } else {
+                tags += new
+                write(tags, for: value)
+                addedTags = (addedTags + new.compactMap { $0["tag"] as? String }).sorted()
+            }
+        }
+    }
+
+    private mutating func addCollections() throws {
+        var collections = try kept.collections()
+        for duplicate in duplicates {
+            let new = try duplicate.collections().filter { !collections.contains($0) }
+            if new.isEmpty { continue }
+            let value = Value(itemKey: duplicate.key, field: "collections", value: new)
+            if leavingOut.contains("collections") {
+                leftOut.append(value)
+            } else {
+                collections += new
+                write(collections, for: value)
+                addedCollections += new
+            }
+        }
+    }
 
     /// `extra` holds lines such as `Citation Key: smith2020`. A line that is missing is added; a line whose label the kept
     /// item has with another value is not, because a label is meant to be there once.
@@ -210,6 +242,8 @@ struct MergedContent {
         switch value {
         case let text as String: return text
         case let flag as Bool: return "\(flag)"
+        case let tags as [[String: Any]] where tags.allSatisfy { $0["tag"] is String }:
+            return tags.compactMap { $0["tag"] as? String }.joined(separator: ", ")
         case let creators as [[String: Any]]:
             return creators.map { creator in
                 let name = ["firstName", "lastName", "name"].compactMap { creator[$0] as? String }.filter { !$0.isEmpty }.joined(separator: " ")

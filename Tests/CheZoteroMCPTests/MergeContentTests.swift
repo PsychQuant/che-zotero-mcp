@@ -317,7 +317,7 @@ final class MergeContentTests: XCTestCase {
 
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / name that no duplicate has
     func testDropFieldsWithAnotherNameIsRefused() async throws {
-        for name in ["isbn", "tags", "collections", "key"] {
+        for name in ["isbn", "key", "version", "itemType"] {
             assertRefused(try await merge([item([:])], into: item([:]), dropping: [.string(name)]), saying: ["drop_fields", name])
         }
         assertRefused(try await merge([item([:])], into: item([:]), dropping: [7]), saying: ["drop_fields"])
@@ -338,17 +338,20 @@ final class MergeContentTests: XCTestCase {
             var content: Content = Dictionary(uniqueKeysWithValues: fields.map { ($0, "private \($0)" as Any) })
             content["creators"] = [["creatorType": "contributor", "firstName": "Ada", "lastName": "Lovelace"]]
             content["relations"] = ["dc:relation": "http://zotero.org/users/1/items/OTHR0001"]
+            content["tags"] = [["tag": "mine"], ["tag": "automatic", "type": 1]]
+            content["collections"] = ["AAAA1111"]
             let published = item(["title": "", "inPublications": true], type: type)
 
             let answer = try await merge([item(content, type: type)], into: published)
 
             assertRefused(answer, saying: ["KEEP0001, is in My Publications", "zotero_set_in_my_publications", "DUPL0001 creators: Ada Lovelace (contributor)",
+                                           "\n- DUPL0001 tags: mine, automatic\n", #"DUPL0001 collections: ["AAAA1111"]"#,
                                            #"DUPL0001 relations: {"dc:relation":["http://zotero.org/users/1/items/OTHR0001"]}"#])
             for field in fields {
                 XCTAssertTrue(answer.text.contains("\n- DUPL0001 \(field): private \(field)\n"), "\(type) \(field) is not in: \(answer.text)")
             }
 
-            let names = fields.union(["creators", "relations"])
+            let names = fields.union(["creators", "relations", "tags", "collections"])
             for field in names.sorted() {
                 // Each field stops the merge by itself.
                 let alone = try await merge([item([field: content[field]!], type: type)], into: item(["title": field == "title" ? "" : "A", "inPublications": true], type: type))
@@ -359,7 +362,7 @@ final class MergeContentTests: XCTestCase {
             let without = try await mergeAgain(dropping: names.sorted().map { .string($0) })
             assertMerged(without)
             XCTAssertEqual(FakeZotero.item("KEEP0001")?.data as NSDictionary?, published as NSDictionary)
-            XCTAssertTrue(without.text.contains("DUPL0001 abstractNote: private abstractNote"), without.text)
+            for name in names { XCTAssertTrue(without.text.contains("\n- DUPL0001 \(name): "), "\(type) \(name) is not in: \(without.text)") }
         }
         let all = ["journalArticle", "conferencePaper"].map(FakeZotero.fields).reduce(Set()) { $0.union($1) }
         XCTAssertEqual(Self.filledBefore.subtracting(all), [])
@@ -395,12 +398,17 @@ final class MergeContentTests: XCTestCase {
         assertMerged(try await merge([item(["inPublications": true, "language": "en"])], into: published))
         XCTAssertEqual(kept("language"), "en" as NSString)
 
-        // The public pages show neither tags nor collections, and the kept item's own date stays.
-        let answer = try await merge([item(["tags": [["tag": "mine"]], "collections": ["AAAA1111"], "date": "1842"])], into: published)
+        // The kept item's own date stays, and it has the tag already.
+        let answer = try await merge([item(["tags": [["tag": "mine"]], "date": "1842"])], into: published.merging(["tags": [["tag": "mine"]]]) { $1 })
         assertMerged(answer)
-        XCTAssertEqual(kept("tags"), [["tag": "mine"]] as NSArray)
         XCTAssertEqual(kept("date"), "1843" as NSString)
         XCTAssertTrue(answer.text.contains("DUPL0001 date: 1842"), answer.text)
+
+        // The server shows a note only when the note itself is in My Publications.
+        let note: Content = ["itemType": "note", "note": "<p>private</p>", "parentItem": "DUPL0001", "tags": [Content]()]
+        FakeZotero.reset(["KEEP0001": published, "DUPL0001": item([:]), "NOTE0001": note])
+        assertMerged(try await mergeAgain())
+        XCTAssertEqual(FakeZotero.item("NOTE0001")?.data as NSDictionary?, note.merging(["parentItem": "KEEP0001"]) { $1 } as NSDictionary)
     }
 
     // spectra-scenario: web-api-item-writes / The kept item is public / several duplicates
@@ -412,12 +420,37 @@ final class MergeContentTests: XCTestCase {
         let answer = try await merge(duplicates, into: published)
 
         assertRefused(answer, saying: ["cannot have these values of the duplicates, so they would be lost:\n- DUPL0002 ISBN: 978-3\n",
-                                       "everybody could read them:\n- DUPL0002 shortTitle: Draft\n", #"drop_fields: ["ISBN", "shortTitle"]"#])
+                                       "everybody can see:\n- DUPL0002 shortTitle: Draft\n", #"drop_fields: ["ISBN", "shortTitle"]"#])
         XCTAssertFalse(answer.text.contains("such as extra"), "The advice would publish the value: \(answer.text)")
         XCTAssertFalse(answer.text.contains("DUPL0001 language"), answer.text)
         assertMerged(try await mergeAgain(dropping: ["ISBN", "shortTitle"]))
         XCTAssertNil(kept("shortTitle"))
         XCTAssertEqual(kept("language"), "en" as NSString)
+
+        // What a refused write advises would publish the other language too.
+        FakeZotero.reset(["KEEP0001": published, "DUPL0001": duplicates[0], "DUPL0002": item(["language": "de"])])
+        FakeZotero.fail("PATCH KEEP0001", with: .status(400))
+        let refused = try await mergeAgain()
+        XCTAssertTrue(refused.text.contains("DUPL0002 language: de"), refused.text)
+        XCTAssertTrue(refused.text.contains("add only that field to drop_fields"), refused.text)
+        XCTAssertFalse(refused.text.contains("write what you want to keep"), refused.text)
+    }
+
+    // spectra-scenario: web-api-item-writes / The kept item cannot have a field / tags and collections that are left out
+    func testTagsAndCollectionsCanBeLeftOut() async throws {
+        let duplicates = [item(["tags": [["tag": "mine"], ["tag": "both"]], "collections": ["AAAA1111", "BBBB2222"], "language": "en"]),
+                          item(["tags": [["tag": "mine"], ["tag": "second"]]])]
+        let keptItem = item(["tags": [["tag": "both"]], "collections": ["BBBB2222"]])
+
+        let answer = try await merge(duplicates, into: keptItem, dropping: ["tags", "collections"])
+
+        assertMerged(answer)
+        XCTAssertEqual(kept("tags"), [["tag": "both"]] as NSArray)
+        XCTAssertEqual(kept("collections"), ["BBBB2222"] as NSArray)
+        XCTAssertEqual(kept("language"), "en" as NSString)
+        for line in ["DUPL0001 tags: mine\n", #"DUPL0001 collections: ["AAAA1111"]"#, "DUPL0002 tags: second\n"] {
+            XCTAssertTrue(answer.text.contains("- \(line)"), answer.text)
+        }
     }
 
     // MARK: - Changes during the merge

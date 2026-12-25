@@ -855,7 +855,7 @@ public class CheZoteroMCPServer {
                             "drop_fields": .object([
                                 "type": .string("array"),
                                 "items": .object(["type": .string("string")]),
-                                "description": .string("For merge: names of fields whose values on the duplicates are not taken over and are lost (optional). Use it only for fields that a stopped merge listed, after the user agreed.")
+                                "description": .string("For merge: names of fields whose values on the duplicates are not taken over and are lost (optional); tags and collections can be named too. Use it only for fields that a stopped merge listed, after the user agreed.")
                             ])
                         ]),
                         "required": .array([.string("action")])

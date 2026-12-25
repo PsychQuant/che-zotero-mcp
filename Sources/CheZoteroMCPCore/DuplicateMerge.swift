@@ -111,7 +111,7 @@ struct DuplicateMerge {
         return now.version
     }
 
-    /// A value that the kept item cannot have is lost with its duplicate, and one that a public item gets can be read by anybody.
+    /// A value that the kept item cannot have is lost with its duplicate, and one that a public item gets becomes public.
     /// Both are for the caller to decide.
     private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, creatorTypes: Set<String>?) throws {
         let withoutPlace = content.withoutPlace, madePublic = content.madePublic
@@ -130,7 +130,7 @@ struct DuplicateMerge {
         }
         if !madePublic.isEmpty {
             let place = kept.isInPublications == true ? "is in My Publications, which is public" : "may be in My Publications, which is public: the answer of the server about it is not clear"
-            lines.append("The item to keep, \(keepKey), \(place). The merge would write these values of duplicates that are not there to it, and everybody could read them:")
+            lines.append("The item to keep, \(keepKey), \(place). The merge would write these values of duplicates that are not there to this item that everybody can see:")
             lines += Self.list(madePublic)
         }
         lines.append("Ask the user what to do:")
@@ -139,7 +139,7 @@ struct DuplicateMerge {
             lines.append("- To keep these values, but not in public, take \(keepKey) out of My Publications (zotero_set_in_my_publications with in_publications: false) and run the same merge again.")
         }
         // On a public item, such a note would publish the value.
-        let first = kept.isInPublications == false ? ", or after you wrote them into a field that the kept item has, such as extra" : ""
+        let first = content.isPublic ? "" : ", or after you wrote them into a field that the kept item has, such as extra"
         lines.append("- When the user agrees to lose the values\(first), run the same merge with drop_fields: [\(fields.map { "\"\($0)\"" }.joined(separator: ", "))].")
         let listed = Self.list(withoutPlace + madePublic)
         let others = Self.list(try content.leavingOutAlso(fields).notTaken).filter { !listed.contains($0) }
@@ -226,7 +226,7 @@ struct DuplicateMerge {
         guard !fields.isEmpty else { return [] }
         return ["The merge tried to write these fields of \(keepKey): \(fields.joined(separator: ", ")). With all of them in drop_fields, it would lose these values of the duplicates:"]
             + Self.list(try content.leavingOutAlso(fields).notTaken)
-            + ["When the server does not accept the value of one field for this type of item, write what you want to keep into \(keepKey) first, or add only that field to drop_fields: then this field of every duplicate is left out and lost."]
+            + ["When the server does not accept the value of one field for this type of item, \(content.isPublic ? "" : "write what you want to keep into \(keepKey) first, or ")add only that field to drop_fields: then this field of every duplicate is left out and lost."]
     }
 
     /// The values of the duplicates that the kept item does not get.

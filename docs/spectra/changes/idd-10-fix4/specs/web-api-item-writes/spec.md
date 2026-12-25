@@ -4,7 +4,9 @@
 
 An item in My Publications is public. The server names `inPublications` only for an item that is there, so an item without that name is not there. An answer that is there but is neither true nor false is not clear: a kept item with such an answer SHALL count as public, and a duplicate with such an answer SHALL count as not public.
 
-When the kept item is public, and a duplicate that is not would give it the value of any field, the merge SHALL stop before its first write. This applies to every field that the merge writes to the kept item, whatever its name is: the creators, the relations, the lines of `extra`, and a field that Zotero adds later. The only exceptions are tags and collections, which the server does not show on the public pages. The error SHALL list each of these values whole, with its field and the key of the duplicate; of `extra` and the relations, the part that the kept item does not have. It SHALL name the two ways to go on: to take the kept item out of My Publications and run the same merge again, or to name the fields in `drop_fields`. It SHALL list with them what else the merge with these names loses, as the requirement "A merge loses no content without a word" says. It SHALL NOT propose to write the values into another field of the kept item. The merge SHALL NOT take an item out of My Publications by itself.
+When the kept item is public, and a duplicate that is not would give it the value of any field, the merge SHALL stop before its first write. This applies to every field that the merge writes to the kept item, whatever its name is: the creators, the relations, the lines of `extra`, the tags, the collections, and a field that Zotero adds later. The public pages do not list the tags, but the public search finds an item by its tag. The error SHALL list each of these values whole, with its field and the key of the duplicate; of `extra`, the relations, the tags and the collections, the part that the kept item does not have. It SHALL name the two ways to go on: to take the kept item out of My Publications and run the same merge again, or to name the fields in `drop_fields`. It SHALL list with them what else the merge with these names loses, as the requirement "A merge loses no content without a word" says. It SHALL NOT propose to write the values into another field of the kept item. The merge SHALL NOT take an item out of My Publications by itself. When the server refuses the write to a public kept item, the error SHALL NOT propose to write a value into the kept item.
+
+An attachment or a note is public only when the server says so of itself, not because its parent is. The merge SHALL change nothing but the parent of an attachment or a note that it moves, so that a private one stays private.
 
 #### Scenario: The kept item is public
 
@@ -13,7 +15,7 @@ When the kept item is public, and a duplicate that is not would give it the valu
 
 ##### Example: every field
 
-- **GIVEN** a kept item in My Publications without any content, and a duplicate of the same type that is not there and has a value in every field of the type, in a field that this version does not know, a contributor and a related item, for a journal article, a conference paper and a presentation
+- **GIVEN** a kept item in My Publications without any content, and a duplicate of the same type that is not there and has a value in every field of the type, in a field that this version does not know, a contributor, a related item, two tags and a collection, for a journal article, a conference paper and a presentation
 - **WHEN** they are merged, and when a duplicate has only one of these fields
 - **THEN** the tool returns an error that lists each field with its value, and no write request is sent; with `drop_fields` for all of them the merge is done, the kept item is as it was, and the result lists the values
 
@@ -32,8 +34,8 @@ When the kept item is public, and a duplicate that is not would give it the valu
 ##### Example: nothing becomes public
 
 - **GIVEN** a kept item in My Publications with a date
-- **WHEN** a duplicate that is there too and has a language is merged into it, and when one that is not there and has a tag, a collection and another date is
-- **THEN** both merges are done, and the kept item keeps its date
+- **WHEN** a duplicate that is there too and has a language is merged into it, and when one that is not there and has another date, a tag that the kept item has, and a note is
+- **THEN** both merges are done, the kept item keeps its date, and the note is not in My Publications
 
 ##### Example: several duplicates
 
@@ -55,7 +57,7 @@ The merge action of `zotero_find_duplicates` SHALL look at everything that the s
 
 Two fields hold several values. A line of `extra` that the kept item does not have SHALL be added below its own lines, except when it is of the form `Label: value` and the kept item has that label with another value: that line is listed as another value. A related item that the kept item does not have SHALL be added to its relations, except the items of the merge itself.
 
-The optional parameter `drop_fields` names fields whose values are not taken over. The merge SHALL leave them out and list their values in the result. When `drop_fields` is not a list of names, or a name is not a field of a duplicate, the merge SHALL return an error and SHALL NOT write anything. Tags and collections cannot be named.
+The optional parameter `drop_fields` names fields whose values are not taken over. The merge SHALL leave them out and list their values in the result. When `drop_fields` is not a list of names, or a name is not a field of a duplicate, the merge SHALL return an error and SHALL NOT write anything. Tags and collections can be named too: `tags`, `collections`.
 
 When the server refuses the write to the kept item as not valid (status 400), the error SHALL name the fields of the write other than tags and collections, SHALL list every value of the duplicates that the merge loses when `drop_fields` names all of these fields, and SHALL say that `drop_fields` leaves the field of every duplicate out. When the write has only tags and collections, the error SHALL NOT propose `drop_fields`.
 
@@ -204,5 +206,5 @@ When the deletion gets no clear answer, the error SHALL list the same values as 
 ##### Example: name that no duplicate has
 
 - **GIVEN** two journal articles
-- **WHEN** they are merged with `drop_fields` `isbn`, `tags`, `collections` or `key`, or with a number in the list
+- **WHEN** they are merged with `drop_fields` `isbn`, `key`, `version` or `itemType`, or with a number in the list
 - **THEN** the tool returns an error, and no write request is sent
