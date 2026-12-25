@@ -296,7 +296,7 @@ final class MergeContentTests: XCTestCase {
             XCTAssertTrue(answer.text.contains(words), "\(words) is not in: \(answer.text)")
         }
         // Nothing was written, so the kept item has no value of its own that stays.
-        XCTAssertFalse(answer.text.contains("its own value"), answer.text)
+        XCTAssertFalse(answer.text.contains("keeps what it has"), answer.text)
 
         FakeZotero.reset(["KEEP0001": item([:]), "DUPL0001": item(["tags": [["tag": "engine"]]])])
         FakeZotero.fail("PATCH KEEP0001", with: .status(400))
@@ -354,6 +354,12 @@ final class MergeContentTests: XCTestCase {
                     XCTAssertEqual(listed.components(separatedBy: "\n").count, 1, "Only what is in My Publications is listed: \(listed)")
                     XCTAssertEqual(listed.hasSuffix("no clear answer"), index > 0, listed)
                     XCTAssertEqual(listed.contains("in the trash"), inTrash, listed)
+                    XCTAssertTrue(answer.text.contains("everything that KEEP0001 has after the merge, what it has now included"), answer.text)
+                    XCTAssertFalse(answer.text.contains("does not show others"), "No collection and no related item is listed: \(answer.text)")
+                    // A duplicate leaves My Publications because it is deleted.
+                    let isDuplicate = ["DUPL0001", "DUPL0002"].contains(key)
+                    XCTAssertEqual(answer.text.contains("not in My Publications any more afterwards: \(key).\nKEEP0001 does not take their place"), isDuplicate, answer.text)
+                    XCTAssertEqual(answer.text.contains("any more afterwards"), isDuplicate, answer.text)
 
                     // The user agreed, so nothing asks again.
                     assertMerged(try await mergeAgain(allowing: true))
@@ -404,6 +410,7 @@ final class MergeContentTests: XCTestCase {
             assertRefused(try await merge([item(content, type: type)], into: published), saying: [
                 "\n- DUPL0001 creators: Ada Lovelace (contributor)\n", "\n- DUPL0001 tags: mine, automatic\n", "\n- DUPL0001 collections: [\"AAAA1111\"]\n",
                 "\n- DUPL0001 relations: {\"dc:relation\":[\"http://zotero.org/users/1/items/OTHR0001\"]}\n",
+                "\nZotero does not show others the collections and the related items.\n",
             ] + fields.map { "\n- DUPL0001 \($0): private \($0)\n" })
 
             // Everything is left out, and the kept item stays as it was.
@@ -445,12 +452,15 @@ final class MergeContentTests: XCTestCase {
         let answer = try await mergeAgain(allowing: true)
 
         assertMerged(answer)
-        XCTAssertTrue(answer.text.contains("- DUPL0001 inPublications: true"), answer.text)
+        XCTAssertTrue(answer.text.contains("The kept item keeps what it has in these fields. The duplicates had:\n- DUPL0001 inPublications: true"), answer.text)
         XCTAssertNil(kept("inPublications"))
         for (key, parent) in ["DUPLN001": "KEEP0001", "DUPLF002": "KEEP0001", "DUPLJ001": "DUPLN001", "KEEPN001": "KEEP0001"] {
             XCTAssertEqual(FakeZotero.item(key)?.data as NSDictionary?, items[key]!.merging(["parentItem": parent]) { $1 } as NSDictionary, key)
         }
-        let both = try await merge([item(["inPublications": true])], into: item(["inPublications": true]), allowing: true)
+        let stopped = try await merge([item(["inPublications": true])], into: item(["inPublications": true]))
+        assertRefused(stopped, saying: ["any more afterwards: DUPL0001.\n"])
+        XCTAssertFalse(stopped.text.contains("does not take their place"), "The kept item is there already: \(stopped.text)")
+        let both = try await mergeAgain(allowing: true)
         assertMerged(both)
         XCTAssertEqual(kept("inPublications"), true as NSNumber)
         XCTAssertFalse(both.text.contains("inPublications"), both.text)
@@ -498,10 +508,17 @@ final class MergeContentTests: XCTestCase {
                 assertRefused(try await mergeAgain(), saying: words)
             }
         }
-        // Only a file can be of a kind that has nothing below it.
-        FakeZotero.reset(family())
-        FakeZotero.fail("GET DUPLN001/children", with: .status(400))
-        assertRefused(try await mergeAgain(), saying: ["the child items of DUPLN001"])
+        // The server answers 400 for an attachment that can have nothing below it, and for no other item.
+        for key in ["DUPLN001", "DUPLF002"] {
+            FakeZotero.reset(family())
+            FakeZotero.fail("GET \(key)/children", with: .status(400))
+            assertRefused(try await mergeAgain(), saying: ["the child items of \(key)"])
+        }
+        var link = Self.file(below: "DUPL0002", type: "text/html")
+        link["linkMode"] = "linked_url"
+        FakeZotero.reset(family().merging(["DUPLL002": link]) { $1 })
+        assertMerged(try await mergeAgain())
+        XCTAssertTrue(FakeZotero.children("KEEP0001").isSuperset(of: ["DUPLL002", "DUPLZ002"]))
     }
 
     // spectra-scenario: web-api-item-writes / Something is in My Publications / parameter that is not true or false

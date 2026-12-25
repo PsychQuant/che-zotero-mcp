@@ -306,7 +306,9 @@ The kept item gets the tags, collections, attachments and notes of the duplicate
 
 When the kept item cannot have a field of a duplicate, for example the ISBN of a conference paper on a journal article, or the author of an article on a presentation, the merge stops before it writes anything. The error lists these values, and everything else that is lost when you name these fields in `drop_fields`: a named field is left out for every duplicate.
 
-The merge also stops when something is in My Publications, which is public: one of the items, an attachment or a note below one, or an image or annotation in those, in the trash or not. It does the same when the server gives no clear answer about that. The error lists what is there, the values that would be written and what would be moved. Then either take what is listed out of My Publications, or, when you agree that this content can become public, merge with `allow_my_publications: true`. The merge itself puts nothing into My Publications and takes nothing out.
+The merge also stops when something is in My Publications, which is public: one of the items, an attachment or a note below one, or an image or annotation in those, in the trash or not. It does the same when the server gives no clear answer about that. The error lists what is there, the values that would be written and what would be moved. Then either take what is listed out of My Publications, or merge with `allow_my_publications: true`. Agree to that only when others may see everything that the kept item has after the merge, what it had before included, and everything that is moved to it.
+
+The merge puts nothing into My Publications. A duplicate that is there is deleted, so it is not there any more, and the kept item does not take its place: put it there after the merge with `zotero_set_in_my_publications` if you want that.
 
 ### Common issues
 

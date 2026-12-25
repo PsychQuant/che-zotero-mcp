@@ -116,11 +116,17 @@ struct DuplicateMerge {
         for child in below {
             do {
                 all += try await api.getChildren(itemKey: child.key, target: target).items
-            } catch ZoteroWebAPIError.httpError(400, _) where child.itemType == "attachment" {
-                // The answer for a file of a kind that can have no annotations
+            } catch ZoteroWebAPIError.httpError(400, _) where child.itemType == "attachment" && !Self.canHaveAnnotations(child) {
+                // Nothing can be below it
             }
         }
         return all.filter { $0.isInPublications != false }
+    }
+
+    /// The server answers 400 to a request for what is below any other attachment.
+    private static func canHaveAnnotations(_ attachment: ZoteroServerItem) -> Bool {
+        attachment.data["linkMode"] as? String != "linked_url"
+            && ["application/pdf", "application/epub+zip", "text/html"].contains(attachment.data["contentType"] as? String)
     }
 
     /// The server gives an item a new version when another item gets a relation to it, and it adds the relation there too.
@@ -131,7 +137,7 @@ struct DuplicateMerge {
     }
 
     /// A value that the kept item cannot have is lost with its duplicate. When something is in My Publications, which is public,
-    /// what the merge writes and moves can become public. Both are for the caller to decide.
+    /// others may see what the kept item has after the merge. Both are for the caller to decide.
     private func requireNothingToDecide(_ content: MergedContent, kept: ZoteroServerItem, children: [ZoteroServerItem],
                                         published: [ZoteroServerItem], creatorTypes: Set<String>?) throws {
         let withoutPlace = content.withoutPlace
@@ -160,9 +166,20 @@ struct DuplicateMerge {
                 lines.append("The merge would move these attachments and notes to \(keepKey), with everything below them:")
                 lines += children.map { "- \($0.key) (\($0.itemType)) of \($0.data["parentItem"] as? String ?? "a duplicate")" }
             }
-            lines.append("What a merge writes or moves can become public then. It puts nothing into My Publications and takes nothing out.")
-            choices += ["- To keep everything private, take each of the listed items, attachments and notes out of My Publications (zotero_set_in_my_publications with in_publications: false), then run the same merge again.",
-                        "- When the user agrees that these values, attachments and notes can become public, run the same merge with allow_my_publications: true. Name a field that the user does not want there in drop_fields too; its values are lost."]
+            lines.append("Others may then be able to see everything that \(keepKey) has after the merge, what it has now included, and everything that is moved to it.")
+            if content.given.contains(where: { ["collections", "relations"].contains($0.field) }) {
+                lines.append("Zotero does not show others the collections and the related items.")
+            }
+            lines.append("The merge puts nothing into My Publications.")
+            let leaving = published.map(\.key).filter(duplicateKeys.contains)
+            if !leaving.isEmpty {
+                lines.append("It deletes the duplicates, so these are not in My Publications any more afterwards: \(leaving.joined(separator: ", ")).")
+                if kept.isInPublications != true {
+                    lines.append("\(keepKey) does not take their place there; zotero_set_in_my_publications can put it there after the merge.")
+                }
+            }
+            choices += ["- To keep everything private, take everything that is listed as in My Publications or without a clear answer out of it (zotero_set_in_my_publications with in_publications: false, for each key), then run the same merge again.",
+                        "- When the user agrees to all of this, run the same merge with allow_my_publications: true. Name a field that the user does not want there in drop_fields too; its values are lost."]
         }
         throw Refusal((lines + ["Ask the user what to do:"] + choices + others).joined(separator: "\n"))
     }
@@ -265,7 +282,7 @@ struct DuplicateMerge {
         func section(_ title: String, _ values: [MergedContent.Value]) -> [String] {
             values.isEmpty ? [] : [title] + list(values)
         }
-        return section("The kept item has its own value of these fields, which stays. The duplicates had:", content.different)
+        return section("The kept item keeps what it has in these fields. The duplicates had:", content.different)
             + section("Left out because drop_fields names them:", content.leftOut)
     }
 

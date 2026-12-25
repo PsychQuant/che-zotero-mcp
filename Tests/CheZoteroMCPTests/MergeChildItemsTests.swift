@@ -385,6 +385,20 @@ final class MergeChildItemsTests: XCTestCase {
         assertRefused(try await merge(), saying: "trash")
     }
 
+    // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / answer about the trash that is not clear
+    func testAnUnclearAnswerAboutTheTrashCountsAsInTheTrash() async throws {
+        let unclear: [Any] = ["yes", NSNull(), true, 7, [1]]
+        for deleted in unclear {
+            try await prepare(["KEEP0001": Self.kept.merging(["deleted": deleted]) { $1 }])
+            assertRefused(try await merge(), saying: "is in the trash, or the server gives no clear answer about that")
+        }
+        for deleted: Any in [false, 0] {
+            try await prepare(["KEEP0001": Self.kept.merging(["deleted": deleted]) { $1 }])
+            let answer = try await merge()
+            XCTAssertFalse(answer.isError, answer.text)
+        }
+    }
+
     // spectra-scenario: web-api-item-writes / An item that a merge cannot carry over / incomplete list of child items
     func testMergeIsRefusedWhenTheListOfChildItemsIsNotComplete() async throws {
         for wrongAnswers in 1...2 {

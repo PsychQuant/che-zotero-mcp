@@ -8,7 +8,7 @@ import XCTest
 /// It follows https://www.zotero.org/support/dev/web_api/v3/write_requests: a list in a PATCH replaces the whole list,
 /// and a write that does not carry the current version number gets 412. What the page does not say follows the server's
 /// source (https://github.com/zotero/dataserver): deleting an item deletes everything below it, a list of child items
-/// leaves out what is in the trash unless the request asks for it, a file that can have no annotations gets 400 for it, and it never tells a key without access to notes that
+/// leaves out what is in the trash unless the request asks for it, an attachment that can have no annotations gets 400 for it, and it never tells a key without access to notes that
 /// there are any. An answer lists every field of the item's type, empty ones too, and a write of a field or a creator
 /// type that the item's type does not have gets 400, except that `author` becomes the first creator type of an item type
 /// that has no authors. It stores a text without the spaces around it. When an item gets a related item, that one gets
@@ -53,7 +53,7 @@ final class FakeZotero: URLProtocol {
     ]
     /// What an item of any type can have.
     private static let common: Set<String> = ["itemType", "creators", "tags", "collections", "relations", "parentItem", "deleted", "inPublications"]
-    /// The kinds of files that can have annotations. The server refuses a request for what is below another one.
+    /// The kinds of files that can have annotations. The server refuses a request for what is below another one, or below a link.
     private static let withAnnotations: Set<String> = ["application/pdf", "application/epub+zip", "text/html"]
     private static let userID = 1
     private static let lock = NSLock()
@@ -286,7 +286,8 @@ final class FakeZotero: URLProtocol {
 
     private static func list(childrenOf key: String, _ parameters: [String: String]) -> Answer {
         guard let item = items[key] else { return Answer(status: 404) }
-        if item.data["itemType"] as? String == "attachment", !withAnnotations.contains(item.data["contentType"] as? String ?? "") { return Answer(status: 400) }
+        if item.data["itemType"] as? String == "attachment",
+           item.data["linkMode"] as? String == "linked_url" || !withAnnotations.contains(item.data["contentType"] as? String ?? "") { return Answer(status: 400) }
         return list(items.filter { $0.value.data["parentItem"] as? String == key && isFound($0.value, parameters) }, parameters)
     }
 
