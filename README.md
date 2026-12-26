@@ -329,6 +329,7 @@ The merge puts nothing into My Publications. A duplicate that is there is delete
 
 | Version | Changes |
 |---------|---------|
+| v2.0.0 | macOS 15 is required. An idle server no longer wakes up, and MCP 2026-07-28 is served next to the older versions. |
 | v1.19.0 | Two tools that read the library at the same time no longer end the server, which often happened in 1.18.0 and earlier; semantic search works on a new installation, and after a restart without building the index again. Build the index once after this update. |
 | v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; the kept item gets everything that it lacks, and the merge asks before content is lost (`drop_fields`) or can become public (`allow_my_publications`); creating a collection or an item finds the one that exists already, and creates nothing when it cannot check; writes start from the server's current data; `--version` |
 | v1.17.1 | Author search UX: `academic_search_author` and `orcid_get_publications` now suggest creating a Zotero collection and batch-importing papers |
