@@ -62,7 +62,7 @@ public struct ResolvedDOIMetadata {
 
 // MARK: - DOIResolver
 
-public class DOIResolver {
+public final class DOIResolver: Sendable {
     private let academic: AcademicSearchClient
     private let session: URLSession
 

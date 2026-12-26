@@ -1,6 +1,6 @@
 // Server+ZoteroHandlers.swift — Zotero local read handlers
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

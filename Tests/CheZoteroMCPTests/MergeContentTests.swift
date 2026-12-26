@@ -1,4 +1,4 @@
-import MCP
+import CheMCPKit
 import XCTest
 @testable import CheZoteroMCPCore
 
@@ -17,8 +17,8 @@ final class MergeContentTests: XCTestCase {
     }
 
     private typealias Content = [String: Any]
-    private static let ada: Content = ["creatorType": "author", "firstName": "Ada", "lastName": "Lovelace"]
-    private static let team: Content = ["creatorType": "editor", "name": "Royal Society"]
+    nonisolated(unsafe) private static let ada: Content = ["creatorType": "author", "firstName": "Ada", "lastName": "Lovelace"]
+    nonisolated(unsafe) private static let team: Content = ["creatorType": "editor", "name": "Royal Society"]
 
     private func item(_ content: Content, type: String = "journalArticle") -> Content {
         ["itemType": type, "title": "A", "tags": [Content](), "collections": [String]()].merging(content) { $1 }
@@ -197,7 +197,7 @@ final class MergeContentTests: XCTestCase {
 
     // MARK: - Content that the kept item cannot have
 
-    private static let paper: Content = ["proceedingsTitle": "Proceedings", "ISBN": "9780306406157", "language": "en"]
+    nonisolated(unsafe) private static let paper: Content = ["proceedingsTitle": "Proceedings", "ISBN": "9780306406157", "language": "en"]
 
     // spectra-scenario: web-api-item-writes / The kept item cannot have a field / another type of item
     func testAMergeStopsWhenTheKeptItemCannotHaveAField() async throws {

@@ -1,6 +1,6 @@
 // Server+CitationHandlers.swift — Citation formatting tool handlers
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

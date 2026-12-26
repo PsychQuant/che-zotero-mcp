@@ -1,6 +1,6 @@
 // Server+ConfigHandlers.swift — Config read/write handlers
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

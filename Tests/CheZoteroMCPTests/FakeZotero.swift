@@ -1,5 +1,5 @@
 import Foundation
-import MCP
+import CheMCPKit
 import SQLite3
 import XCTest
 @testable import CheZoteroMCPCore
@@ -56,14 +56,15 @@ final class FakeZotero: URLProtocol {
     /// The kinds of files that can have annotations. The server refuses a request for what is below another one, or below a link.
     private static let withAnnotations: Set<String> = ["application/pdf", "application/epub+zip", "text/html"]
     private static let userID = 1
+    /// Guards the variables below.
     private static let lock = NSLock()
-    private static var items: [String: Item] = [:]
-    private static var collections: [String: Item] = [:]
-    private static var libraryVersion = 100
-    private static var writeLog: [String] = []
-    private static var events: [Event] = []
-    private static var notesAccess = true
-    private static var readCount = (fromServer: 0, fromCacheAllowed: 0)
+    nonisolated(unsafe) private static var items: [String: Item] = [:]
+    nonisolated(unsafe) private static var collections: [String: Item] = [:]
+    nonisolated(unsafe) private static var libraryVersion = 100
+    nonisolated(unsafe) private static var writeLog: [String] = []
+    nonisolated(unsafe) private static var events: [Event] = []
+    nonisolated(unsafe) private static var notesAccess = true
+    nonisolated(unsafe) private static var readCount = (fromServer: 0, fromCacheAllowed: 0)
 
     static func reset(_ data: [String: [String: Any]], collections names: [String: [String: Any]] = [:], keyCanReadNotes: Bool = true) {
         lock.withLock {

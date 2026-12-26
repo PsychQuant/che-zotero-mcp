@@ -12,7 +12,8 @@ import Accelerate
 import SQLite3
 
 /// Manages embedding generation and vector search for Zotero items.
-public class EmbeddingManager {
+/// `@unchecked`: `lock` guards the index, and the rest does not change.
+public final class EmbeddingManager: @unchecked Sendable {
 
     /// BAAI/bge-m3 (multilingual, 1024-dim, supports Chinese + English), converted to the file format that MLX loads:
     /// BAAI's own files have none (#35). The 4-bit and 8-bit versions end the program when MLXEmbedders loads them.

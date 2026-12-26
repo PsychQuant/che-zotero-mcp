@@ -1,6 +1,6 @@
 // Server+WriteHandlers.swift — Zotero Web API write operation handlers
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

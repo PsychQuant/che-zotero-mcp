@@ -8,7 +8,7 @@ import Foundation
 
 /// One merge. It writes in this order: the kept item, each child item, the deletion. It stops at the first step that
 /// fails or whose result is unknown. Run again, the same merge starts from what the server has then.
-struct DuplicateMerge {
+struct DuplicateMerge: Sendable {
     let api: ZoteroWebAPI
     let target: LibraryTarget
     let keepKey: String
@@ -18,14 +18,14 @@ struct DuplicateMerge {
     /// The caller knows that something is in My Publications, which is public, and wants the merge.
     let publicationsAllowed: Bool
     /// Opens every database that the Zotero app on this computer uses.
-    let localDatabases: () throws -> [ZoteroReader]
+    let localDatabases: @Sendable () throws -> [ZoteroReader]
 
     /// The Web API takes at most this many keys in one request.
     static let maximumDuplicates = 50
 
     /// - Parameter deleteKeys: A key that is listed twice counts once.
     init(api: ZoteroWebAPI, target: LibraryTarget, keepKey: String, deleteKeys: [String], leavingOut: Set<String> = [],
-         publicationsAllowed: Bool = false, localDatabases: @escaping () throws -> [ZoteroReader]) {
+         publicationsAllowed: Bool = false, localDatabases: @escaping @Sendable () throws -> [ZoteroReader]) {
         self.api = api
         self.target = target
         self.keepKey = keepKey

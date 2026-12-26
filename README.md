@@ -320,7 +320,7 @@ The merge puts nothing into My Publications. A duplicate that is there is delete
 
 ## Requirements
 
-- macOS 14+
+- macOS 15+ (1.19.0 is the last version for macOS 14)
 - Zotero 7+ installed locally
 - Apple Silicon Mac (M1/M2/M3/M4/M5)
 - To build from source: Swift 6.2.3 or later
