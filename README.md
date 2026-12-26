@@ -76,7 +76,7 @@ Inspired by [54yyyu/zotero-mcp](https://github.com/54yyyu/zotero-mcp) (Python), 
 
 ## Installation
 
-Download `CheZoteroMCP` and `mlx.metallib` from the [latest release](https://github.com/PsychQuant/che-zotero-mcp/releases/latest) into the same folder, for example `~/bin`. Semantic search needs the second file; on a new installation it does not work yet for another reason ([#35](https://github.com/PsychQuant/che-zotero-mcp/issues/35)).
+Download `CheZoteroMCP` and `mlx.metallib` from the [latest release](https://github.com/PsychQuant/che-zotero-mcp/releases/latest) into the same folder, for example `~/bin`. Semantic search needs the second file. It does not work in version 1.18.0 and earlier ([#35](https://github.com/PsychQuant/che-zotero-mcp/issues/35)).
 
 ### Claude Code CLI
 
@@ -110,7 +110,7 @@ swift build --show-bin-path   # the folder that contains CheZoteroMCP
 
 Earlier Swift versions always leave the shaders out.
 
-**Semantic search needs the shaders at run time.** A build without them starts and serves the other tools, but `zotero_build_index` and `zotero_semantic_search` need MLX's `mlx.metallib` file next to the binary. Without it, MLX can end the whole server. The MLX Swift README explains [how to build the shaders with Xcode](https://github.com/ml-explore/mlx-swift/blob/0.30.6/README.md#xcodebuild).
+**Semantic search needs the shaders at run time.** A build without them starts and serves the other tools, but `zotero_build_index` and `zotero_semantic_search` need MLX's `mlx.metallib` file next to the binary. Without it, these two return an error. The MLX Swift README explains [how to build the shaders with Xcode](https://github.com/ml-explore/mlx-swift/blob/0.30.6/README.md#xcodebuild).
 
 **Tests**: some tests in `swift test` read the Zotero library on your Mac or call online services ([#8](https://github.com/PsychQuant/che-zotero-mcp/issues/8)).
 
@@ -268,7 +268,7 @@ Each tool connects to one of three data sources. Understanding this helps troubl
 | `zotero_get_attachments` | Local SQLite | Returns local file paths |
 | `zotero_get_notes` | Local SQLite | |
 | `zotero_get_annotations` | Local SQLite | |
-| `zotero_semantic_search` | Local SQLite + in-memory index | Run `zotero_build_index` first |
+| `zotero_semantic_search` | Local SQLite + in-memory index | Run `zotero_build_index` first. The first run downloads the model (1.2 GB) to `~/Documents/huggingface`. After a start of the server, the first build, or the first search of an index, loads it, which takes 1.3 GB of memory, 2 GB with long abstracts |
 | `zotero_build_index` | Local SQLite → local embeddings | Uses MLX on Apple Silicon GPU |
 | `zotero_create_collection` | Zotero Web API | Requires `ZOTERO_API_KEY` |
 | `zotero_add_item_by_doi` | Zotero Web API + OpenAlex | Metadata from OpenAlex, writes via API |
@@ -329,6 +329,7 @@ The merge puts nothing into My Publications. A duplicate that is there is delete
 
 | Version | Changes |
 |---------|---------|
+| v1.19.0 | Two tools that read the library at the same time no longer end the server, which often happened in 1.18.0 and earlier; semantic search works on a new installation, and after a restart without building the index again. Build the index once after this update. |
 | v1.18.0 | Safer merging: `zotero_find_duplicates` moves attachments and notes to the kept item before it deletes a duplicate, and stops when a duplicate has attachments or notes, or the item to keep has changes, that Zotero has not synced; the kept item gets everything that it lacks, and the merge asks before content is lost (`drop_fields`) or can become public (`allow_my_publications`); creating a collection or an item finds the one that exists already, and creates nothing when it cannot check; writes start from the server's current data; `--version` |
 | v1.17.1 | Author search UX: `academic_search_author` and `orcid_get_publications` now suggest creating a Zotero collection and batch-importing papers |
 | v1.17.0 | Embedded graph engine: 13 new tools for researcher network analysis — `graph_import_from_zotero`, `graph_query` (Cypher), shortest path, co-author stats, citation network, community detection. Binary persistence with custom format. 50 tools total. |

@@ -375,20 +375,29 @@ struct TestServer {
     let server: CheZoteroMCPServer
 
     init(local: [LocalItem]) async throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("che-zotero-mcp-\(UUID().uuidString)")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("che-zotero-mcp-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let database = folder.appendingPathComponent("zotero.sqlite").path
-        try Self.makeDatabase(at: database, items: local)
+        try Self.makeDatabase(at: folder.appendingPathComponent("zotero.sqlite").path, items: local)
+        try await self.init(folder: folder) { EmbeddingManager(storagePath: $0) }
+        try setProfiles([Self.settings(dataFolder: folder.path)])
+    }
+
+    /// The server as it is after a restart: the same files, and nothing else of the one before.
+    func restarted(embeddings: (String) -> EmbeddingManager = { EmbeddingManager(storagePath: $0) }) async throws -> TestServer {
+        try await TestServer(folder: folder, embeddings: embeddings)
+    }
+
+    private init(folder: URL, embeddings: (String) -> EmbeddingManager) async throws {
+        self.folder = folder
         server = await CheZoteroMCPServer(
-            reader: try ZoteroReader(dbPath: database),
+            reader: try ZoteroReader(dbPath: folder.appendingPathComponent("zotero.sqlite").path),
             zoteroProfiles: ZoteroProfiles(folder: folder.appendingPathComponent("Zotero settings")),
-            embeddings: EmbeddingManager(storagePath: folder.appendingPathComponent("embeddings.sqlite").path),
+            embeddings: embeddings(folder.appendingPathComponent("embeddings.sqlite").path),
             config: try ConfigManager(configDir: folder.path),
             graphEngine: GraphEngine(),
             webAPI: FakeZotero.makeAPI(),
             otherSites: FakeZotero.makeSession()
         )
-        try setProfiles([Self.settings(dataFolder: folder.path)])
     }
 
     /// Writes the profiles of the Zotero app, each one with the text of its `prefs.js`, or nil when it was never started.
