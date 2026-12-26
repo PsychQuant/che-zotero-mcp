@@ -1,4 +1,4 @@
-import MCP
+import CheMCPKit
 import SQLite3
 import XCTest
 @testable import CheZoteroMCPCore
@@ -13,8 +13,8 @@ final class MergeChildItemsTests: XCTestCase {
         super.tearDown()
     }
 
-    private static let kept: [String: Any] = ["itemType": "journalArticle", "title": "A", "tags": [["tag": "kept"]], "collections": ["AAAA1111"]]
-    private static let duplicate: [String: Any] = ["itemType": "journalArticle", "title": "A", "tags": [["tag": "dup"]], "collections": ["AAAA1111"]]
+    nonisolated(unsafe) private static let kept: [String: Any] = ["itemType": "journalArticle", "title": "A", "tags": [["tag": "kept"]], "collections": ["AAAA1111"]]
+    nonisolated(unsafe) private static let duplicate: [String: Any] = ["itemType": "journalArticle", "title": "A", "tags": [["tag": "dup"]], "collections": ["AAAA1111"]]
 
     private static func file(below parent: String, _ more: [String: Any] = [:]) -> [String: Any] {
         ["itemType": "attachment", "linkMode": "imported_file", "filename": "paper.pdf", "contentType": "application/pdf", "parentItem": parent, "tags": []].merging(more) { $1 }

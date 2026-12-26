@@ -1,6 +1,6 @@
 // Server+AcademicHandlers.swift — Academic search, ORCID, and publication import handlers
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

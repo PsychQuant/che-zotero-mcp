@@ -80,7 +80,7 @@ struct WriteResponseError: Codable {
 // MARK: - Library Target
 
 /// Specifies which library to operate on: personal or a group library.
-public enum LibraryTarget {
+public enum LibraryTarget: Sendable {
     case user
     case group(Int) // groupID
 }
@@ -146,7 +146,7 @@ public struct ZoteroServerItem {
 
 // MARK: - ZoteroWebAPI
 
-public class ZoteroWebAPI {
+public final class ZoteroWebAPI: Sendable {
     private let baseURL: String
     private let apiKey: String
     private let userId: Int

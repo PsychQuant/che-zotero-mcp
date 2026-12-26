@@ -56,7 +56,7 @@ public struct ResolveOutput {
 
 // MARK: - ReferenceResolver
 
-public class ReferenceResolver {
+public final class ReferenceResolver: Sendable {
     private let academic: AcademicSearchClient
     private let session: URLSession
 

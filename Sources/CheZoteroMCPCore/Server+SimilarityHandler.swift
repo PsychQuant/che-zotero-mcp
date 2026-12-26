@@ -1,6 +1,6 @@
 // Server+SimilarityHandler.swift — Paper similarity comparison handler
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

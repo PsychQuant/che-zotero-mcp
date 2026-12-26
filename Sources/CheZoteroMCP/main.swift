@@ -10,7 +10,7 @@ if CommandLine.arguments.contains("--version") {
 
 do {
     let server = try await CheZoteroMCPServer()
-    try await server.run()
+    await server.run()
 } catch {
     fputs("Error: \(error)\n", stderr)
     exit(1)

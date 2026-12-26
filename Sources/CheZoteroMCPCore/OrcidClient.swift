@@ -20,7 +20,7 @@ public struct OrcidWork {
 
 // MARK: - OrcidClient
 
-public class OrcidClient {
+public final class OrcidClient: Sendable {
     private let baseURL = "https://pub.orcid.org/v3.0"
     private let session: URLSession
 

@@ -1,6 +1,6 @@
 // Server+ReferenceHandlers.swift — Handle resolve_references tool calls
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 

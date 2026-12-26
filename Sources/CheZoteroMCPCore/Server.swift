@@ -1,14 +1,15 @@
 // Sources/CheZoteroMCPCore/Server.swift
 import Foundation
-import MCP
+import CheMCPKit
 
-public class CheZoteroMCPServer {
+/// An actor: two calls at once do not change the settings or the graph together. While a call waits for the network or the
+/// model, others run.
+public actor CheZoteroMCPServer {
     let server: Server
-    let transport: StdioTransport
-    let tools: [Tool]
+    nonisolated let tools: [Tool]
     let reader: ZoteroReader
     let zoteroProfiles: ZoteroProfiles
-    let embeddings: EmbeddingManager
+    nonisolated let embeddings: EmbeddingManager
     let academic: AcademicSearchClient
     let orcid: OrcidClient
     let doiResolver: DOIResolver
@@ -17,7 +18,7 @@ public class CheZoteroMCPServer {
     let config: ConfigManager
     let graphEngine: GraphEngine
 
-    public convenience init() async throws {
+    public init() async throws {
         let reader = try ZoteroReader()
         let config = try ConfigManager()
 
@@ -54,13 +55,12 @@ public class CheZoteroMCPServer {
             capabilities: .init(tools: .init())
         )
 
-        transport = StdioTransport()
         await registerHandlers()
     }
 
-    public func run() async throws {
-        try await server.start(transport: transport)
-        await server.waitUntilCompleted()
+    /// Serves standard input and output until the input ends, and then ends the process.
+    public func run() async -> Never {
+        await StdioServer.run(server)
     }
 
     // MARK: - Tool Definitions
@@ -1025,11 +1025,11 @@ public class CheZoteroMCPServer {
     // MARK: - Handler Registration
 
     private func registerHandlers() async {
-        await server.withMethodHandler(ListTools.self) { _ in
+        await server.setHandler(for: ListTools.self) { _, _ in
             ListTools.Result(tools: self.tools)
         }
 
-        await server.withMethodHandler(CallTool.self) { params in
+        await server.setHandler(for: CallTool.self) { params, _ in
             try await self.handleToolCall(params)
         }
     }

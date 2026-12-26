@@ -109,7 +109,7 @@ struct OpenAlexMeta: Codable {
 
 // MARK: - AcademicSearchClient
 
-public class AcademicSearchClient {
+public final class AcademicSearchClient: Sendable {
     private let session: URLSession
     private let baseURL = "https://api.openalex.org"
     // Polite pool: adding mailto gets better rate limits

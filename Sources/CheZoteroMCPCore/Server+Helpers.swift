@@ -1,6 +1,6 @@
 // Server+Helpers.swift — Formatting and value extraction helpers
 import Foundation
-import MCP
+import CheMCPKit
 
 extension CheZoteroMCPServer {
 
@@ -128,10 +128,10 @@ struct DOIImport {
 
 // MARK: - Module-level Value Helpers
 
-/// Safely extract Int from a Value that might be .int or .double
+/// Extract Int from a Value that is a whole number, or text that holds one: models send both.
 func intFromValue(_ value: Value?) -> Int? {
     guard let value = value else { return nil }
-    return Int(value, strict: false)
+    return value.intValue ?? value.doubleValue.flatMap { Int(exactly: $0) } ?? value.stringValue.flatMap(Int.init)
 }
 
 /// Extract an array of strings from a Value (handles JSON array of strings).
